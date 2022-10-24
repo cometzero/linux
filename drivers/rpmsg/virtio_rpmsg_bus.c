@@ -110,14 +110,16 @@ struct virtio_rpmsg_channel {
 	container_of(_rpdev, struct virtio_rpmsg_channel, rpdev)
 
 /*
- * We're allocating buffers of 512 bytes each for communications. The
- * number of buffers will be computed from the number of buffers supported
- * by the vring, upto a maximum of 512 buffers (256 in each direction).
+ * We're allocating buffers of CONFIG_RPMSG_VIRTIO_MAX_BUF_SIZE bytes each for
+ * communications. The number of buffers will be computed from the number of
+ * buffers supported by the vring, upto a maximum of 512 buffers (256 in each
+ * direction).
  *
- * Each buffer will have 16 bytes for the msg header and 496 bytes for
- * the payload.
+ * Each buffer will have 16 bytes for the msg header and the remaining bytes
+ * for the payload.
  *
- * This will utilize a maximum total space of 256KB for the buffers.
+ * The default values will utilize a maximum total space of 256KB for the
+ * buffers.
  *
  * We might also want to add support for user-provided buffers in time.
  * This will allow bigger buffer size flexibility, and can also be used
@@ -128,7 +130,6 @@ struct virtio_rpmsg_channel {
  * processor.
  */
 #define MAX_RPMSG_NUM_BUFS	(512)
-#define MAX_RPMSG_BUF_SIZE	(512)
 
 /*
  * Local addresses are dynamically allocated on-demand.
@@ -888,7 +889,7 @@ static int rpmsg_probe(struct virtio_device *vdev)
 	else
 		vrp->num_bufs = MAX_RPMSG_NUM_BUFS;
 
-	vrp->buf_size = MAX_RPMSG_BUF_SIZE;
+	vrp->buf_size = CONFIG_RPMSG_VIRTIO_MAX_BUF_SIZE;
 
 	total_buf_space = vrp->num_bufs * vrp->buf_size;
 

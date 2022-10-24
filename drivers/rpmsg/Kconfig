@@ -81,4 +81,9 @@ config RPMSG_VIRTIO
 	select RPMSG_NS
 	select VIRTIO
 
+config RPMSG_VIRTIO_MAX_BUF_SIZE
+	int "Virtio RPMSG max buffer size"
+	default 512
+	depends on RPMSG_VIRTIO
+
 endmenu
