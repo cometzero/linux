@@ -4,6 +4,7 @@
  *  Copyright 2007 Rusty Russell IBM Corporation
  */
 #include <linux/virtio.h>
+#include <linux/virtio_ids.h>
 #include <linux/virtio_ring.h>
 #include <linux/virtio_config.h>
 #include <linux/device.h>
@@ -281,7 +282,7 @@ static bool vring_use_map_api(const struct virtio_device *vdev)
 	 * the DMA API if we're a Xen guest, which at least allows
 	 * all of the sensible Xen configurations to work correctly.
 	 */
-	if (xen_domain())
+	if (xen_domain() && vdev->id.device != VIRTIO_ID_RPMSG)
 		return true;
 
 	return false;
