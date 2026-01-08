@@ -1,0 +1,120 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/arm/arm,si-rproc.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Safety Island Remote Processor
+
+maintainers:
+  - Shivani Mundra <shivani.mundra@arm.com>
+
+description: |
+  Some platforms integrate a Safety Island processing subsystem isolated
+  from the main application processors for functional safety workloads.
+  This binding describes the Safety Island as a remote processor
+  controlled by a host processor.
+
+properties:
+  compatible:
+    const: arm,si-rproc
+
+  '#address-cells':
+    description: Number of cells used for child addresses
+    const: 1
+
+  '#size-cells':
+    description: Number of cells used for child size
+    const: 1
+
+  ranges: true
+
+required:
+  - compatible
+  - ranges
+  - '#address-cells'
+  - '#size-cells'
+
+patternProperties:
+  "^si-cl[0-9]+@[0-9]+$":
+    type: object
+    additionalProperties: false
+    description:
+      Child nodes needed for each cluster of Safety Island remote processor
+
+    properties:
+      compatible:
+        const: arm,si-channel
+
+      reg:
+        maxItems: 1
+
+      memory-region:
+        description:
+          Phandle to a node describing reserved memory (System RAM memory).
+        minItems: 4
+
+      mboxes:
+        description: |
+          List of phandles to mailbox channels used for receiving and
+          transmitting data.
+        items:
+          - description: mailbox RX0
+          - description: mailbox TX0
+          - description: mailbox RX1
+          - description: mailbox TX1
+          - description: mailbox RX2
+          - description: mailbox TX2
+          - description: mailbox RX3
+
+      mbox-names:
+        items:
+          - const: vq0_rx
+          - const: vq1_rx
+          - const: vq0_tx
+          - const: vq1_tx
+          - const: detach
+          - const: attach
+          - const: ack
+
+    required:
+      - compatible
+      - reg
+      - memory-region
+      - mboxes
+      - mbox-names
+
+additionalProperties: false
+
+examples:
+  - |
+    soc {
+        #address-cells = <2>;
+        #size-cells = <2>;
+
+        si_remoteproc@800000 {
+            compatible = "arm,si-rproc";
+            ranges = <0x0 0x0 0x00800000 0x4000>;
+            #address-cells = <1>;
+            #size-cells = <1>;
+            si-cl1@1 {
+                    compatible = "arm,si-channel";
+                    reg = <0x1 0x2000>;
+                    memory-region = <&si_cl1_rproc_rsctbl>,
+                                    <&si_cl1_vdev0vring0>,
+                                    <&si_cl1_vdev0vring1>,
+                                    <&si_cl1_vdev0buffer>;
+                    mboxes = <&si_cl1_mbox_rproc_rx 0 0 0>,
+                             <&si_cl1_mbox_rproc_rx 0 0 1>,
+                             <&si_cl1_mbox_rproc_tx 0 0 0>,
+                             <&si_cl1_mbox_rproc_tx 0 0 1>,
+                             <&si_cl1_mbox_rproc_tx 0 0 2>,
+                             <&si_cl1_mbox_rproc_tx 0 0 3>,
+                             <&si_cl1_mbox_rproc_rx 0 0 2>;
+                    mbox-names = "vq0_rx", "vq1_rx", "vq0_tx",
+                                 "vq1_tx", "detach", "attach",
+                                 "ack";
+            };
+        };
+    };
+...
