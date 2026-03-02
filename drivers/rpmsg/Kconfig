@@ -86,4 +86,9 @@ config RPMSG_VIRTIO_MAX_BUF_SIZE
 	default 512
 	depends on RPMSG_VIRTIO
 
+config RPMSG_VIRTIO_MAX_NUM_BUFS
+	int "Virtio RPMSG max number of buffers"
+	default 512
+	depends on RPMSG_VIRTIO
+
 endmenu
