@@ -676,7 +676,7 @@ static bool estatus_handle_arm_hw_error(estatus_generic_data *gdata, int sev, bo
 	for (i = 0; i < err->err_info_num; i++) {
 		struct cper_arm_err_info *err_info;
 		bool is_cache, has_pa;
-		const char *error_type = "unknown error";
+		char error_type[120];
 
 		if (remaining < sizeof(*err_info))
 			break;
@@ -687,7 +687,7 @@ static bool estatus_handle_arm_hw_error(estatus_generic_data *gdata, int sev, bo
 			break;
 		remaining -= err_info->length;
 
-		is_cache = err_info->type == CPER_ARM_CACHE_ERROR;
+		is_cache = err_info->type & CPER_ARM_CACHE_ERROR;
 		has_pa = err_info->validation_bits &
 			 CPER_ARM_INFO_VALID_PHYSICAL_ADDR;
 
@@ -703,8 +703,10 @@ static bool estatus_handle_arm_hw_error(estatus_generic_data *gdata, int sev, bo
 			continue;
 		}
 
-		if (err_info->type < ARRAY_SIZE(cper_proc_error_type_strs))
-			error_type = cper_proc_error_type_strs[err_info->type];
+		cper_bits_to_str(error_type, sizeof(error_type),
+				 FIELD_GET(CPER_ARM_ERR_TYPE_MASK, err_info->type),
+				 cper_proc_error_type_strs,
+				 ARRAY_SIZE(cper_proc_error_type_strs));
 
 		pr_warn_ratelimited(FW_WARN ESTATUS_PFX
 				    "Unhandled processor error type: %s\n",
