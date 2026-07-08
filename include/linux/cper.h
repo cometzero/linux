@@ -198,6 +198,10 @@ enum {
 #define CPER_SEC_PLATFORM_MEM						\
 	GUID_INIT(0xA5BC1114, 0x6F64, 0x4EDE, 0xB8, 0x63, 0x3E, 0x83,	\
 		  0xED, 0x7C, 0x83, 0xB1)
+/* ARM RAS Node */
+#define CPER_SEC_ARM_RAS_NODE						\
+	GUID_INIT(0xBF32D4D5, 0xB427, 0x4025, 0x84, 0x95, 0x8A, 0x9E,	\
+		  0x5D, 0x40, 0x30, 0xE4)
 #define CPER_SEC_PCIE							\
 	GUID_INIT(0xD995E954, 0xBBC1, 0x430F, 0xAD, 0x91, 0xB4, 0x4D,	\
 		  0xCB, 0x3C, 0x6F, 0x35)
@@ -460,6 +464,46 @@ struct cper_arm_ctx_info {
 	u16	version;
 	u16	type;
 	u32	size;
+};
+
+/* ARM RAS Node Error Syndrome Structure, DEN0085 */
+struct cper_arm_ras_node_err_syndrome {
+	u32	error_record_index;
+	u8	ras_extension_revision;
+	u8	reserved[3];
+	u64	err_fr;
+	u64	err_ctlr;
+	u64	err_status;
+	u64	err_addr;
+	u64	err_misc0;
+	u64	err_misc1;
+};
+
+/* ARM RAS Node Error Section, DEN0085 */
+struct cper_sec_arm_ras_node {
+	u32	revision;
+	u8	component_type;
+	u8	reserved[3];
+	u32	err_syndrome_arr_num_entries;
+	u16	err_syndrome_arr_offset;
+	u16	aux_data_offset;
+	u8	ip_instance_format;
+	u8	ip_type_format;
+	u8	reserved_2[6];
+	u8	ip_instance[16];
+	u8	ip_type[24];
+	u8	user_data[16];
+	struct cper_arm_ras_node_err_syndrome error_syndrome;
+};
+
+enum cper_arm_ras_node_component_type {
+	CPER_ARM_RAS_NODE_COMPONENT_PROC,
+	CPER_ARM_RAS_NODE_COMPONENT_MEMORY,
+	CPER_ARM_RAS_NODE_COMPONENT_SMMU,
+	CPER_ARM_RAS_NODE_COMPONENT_VENDOR,
+	CPER_ARM_RAS_NODE_COMPONENT_GIC,
+	CPER_ARM_RAS_NODE_COMPONENT_PCIE,
+	CPER_ARM_RAS_NODE_COMPONENT_PROXY,
 };
 
 /* Old Memory Error Section, UEFI v2.1, v2.2 */

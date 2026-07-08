@@ -594,6 +594,54 @@ static void cper_print_tstamp(const char *pfx,
 	}
 }
 
+static const char * const arm_ras_node_component_type_strs[] = {
+	"processor",
+	"memory",
+	"SMMU",
+	"vendor-defined",
+	"GIC",
+	"PCIe",
+	"proxy",
+};
+
+static void cper_print_arm_ras_node(const char *pfx,
+				    const struct cper_sec_arm_ras_node *node,
+				    u32 len)
+{
+	const struct cper_arm_ras_node_err_syndrome *err;
+	const char *component = "unknown";
+
+	if (node->component_type < ARRAY_SIZE(arm_ras_node_component_type_strs))
+		component = arm_ras_node_component_type_strs[node->component_type];
+
+	pr_err("%srevision: 0x%x\n", pfx, node->revision);
+	pr_err("%scomponent_type: %u, %s\n", pfx, node->component_type,
+	       component);
+	pr_err("%serror_syndrome_count: %u\n", pfx,
+	       node->err_syndrome_arr_num_entries);
+
+	if (!node->err_syndrome_arr_num_entries)
+		return;
+
+	if (node->err_syndrome_arr_offset > len ||
+	    sizeof(*err) > len - node->err_syndrome_arr_offset) {
+		pr_err("%sinvalid error syndrome offset: %u\n", pfx,
+		       node->err_syndrome_arr_offset);
+		return;
+	}
+
+	err = (const void *)node + node->err_syndrome_arr_offset;
+	pr_err("%serror_record_index: %u\n", pfx, err->error_record_index);
+	pr_err("%sras_extension_revision: %u\n", pfx,
+	       err->ras_extension_revision);
+	pr_err("%sERRFR: 0x%016llx\n", pfx, err->err_fr);
+	pr_err("%sERRCTLR: 0x%016llx\n", pfx, err->err_ctlr);
+	pr_err("%sERRSTATUS: 0x%016llx\n", pfx, err->err_status);
+	pr_err("%sERRADDR: 0x%016llx\n", pfx, err->err_addr);
+	pr_err("%sERRMISC0: 0x%016llx\n", pfx, err->err_misc0);
+	pr_err("%sERRMISC1: 0x%016llx\n", pfx, err->err_misc1);
+}
+
 struct ignore_section {
 	guid_t guid;
 	const char *name;
@@ -670,6 +718,15 @@ cper_estatus_print_section(const char *pfx, struct acpi_hest_generic_data *gdata
 		else
 			goto err_section_too_small;
 #endif
+	} else if (guid_equal(sec_type, &CPER_SEC_ARM_RAS_NODE)) {
+		struct cper_sec_arm_ras_node *node_err = estatus_get_payload(gdata);
+
+		pr_err("%ssection_type: ARM RAS node error\n", newpfx);
+		if (gdata->error_data_length >= sizeof(*node_err))
+			cper_print_arm_ras_node(newpfx, node_err,
+						gdata->error_data_length);
+		else
+			goto err_section_too_small;
 #if defined(CONFIG_UEFI_CPER_X86)
 	} else if (guid_equal(sec_type, &CPER_SEC_PROC_IA)) {
 		struct cper_sec_proc_ia *ia_err = estatus_get_payload(gdata);
