@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-2.0 or MIT
+# Copyright 2024 ARM Limited. All rights reserved.
+
+config DRM_PANTHOR_GOVERNOR_TEST
+	bool "Panthor Governor Test" if !KUNIT_ALL_TESTS
+	select OF_DYNAMIC
+	select KPROBES
+	select PM_OPP
+	select THERMAL
+	select DEVFREQ_THERMAL
+	select REGULATOR
+	select REGULATOR_FIXED_VOLTAGE
+	default KUNIT_ALL_TESTS
+	help
+	  Tests to validate functionalities of governor.
+	  Currently two suites are implemented using Kunit framework.
+
+	  If unsure say N.

@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-2.0 or MIT
+
+config DRM_PANTHOR_KUNIT_TEST
+	tristate "KUnit tests for the drm panthor driver" if !KUNIT_ALL_TESTS
+	depends on DRM_PANTHOR && KUNIT && DEBUG_FS
+	default KUNIT_ALL_TESTS
+	select DRM_KUNIT_TEST_HELPERS
+	select DRM_EXPORT_FOR_TESTS if m
+	select IRQ_SIM
+	help
+	   Choose this option to allow the driver to perform selftests under
+	   the kunit framework.
+
+	   Recommended for driver developers only.
+
+	   If in doubt, say "N".

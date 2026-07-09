@@ -1,0 +1,31 @@
+
+
+What:		/sys/bus/platform/drivers/panthor-governor/module/parameters/utilization_mode
+Date:		TBD
+KernelVersion:	TBD
+Contact:	Arm Ltd.
+Description:
+		Configures the utilization mode for multiple-partition GPU.
+		panthor-governor reads IPA counters and measures utilizations
+		from each partition. The final utilization will be calculated
+		from them depending on the selected mode. Three modes, SUMUP,
+		BUSIEST and AVERAGE are available.
+
+
+
+What:		/sys/class/devfreq/[a-f0-9].gpu-gov/cur_core_mask
+Date:		TBD
+KernelVersion:	TBD
+Contact:	Arm Ltd.
+Description:
+		Core mask can be manually provided by writing into the
+		``cur_core_mask`` sysfs node. Sysfs core mask value has a
+		higher priority over DVFS updates.
+
+		This means writing a non-zero value to ``cur_core_mask``
+		will overwrite the core mask and prevent DVFS from updating
+		it. A zero value written to ``cur_core_mask`` sysfs node
+		resumes DVFS core mask updates.
+		The value must not end up with disjoint sets of cores against
+		present cores in the GPU. Sysfs user is responsible for writing
+		valid core mask value.

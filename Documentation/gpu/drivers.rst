@@ -23,7 +23,7 @@ GPU Driver Documentation
    afbc
    komeda-kms
    panfrost
-   panthor
+   panthor/index
    zynqmp
    nova/index
 

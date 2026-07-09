@@ -1,0 +1,123 @@
+
+
+What:		/sys/bus/platform/devices/[a-f0-9].panthor-arbitration/arbiter.[0-3]/partitions_mask
+Date:		TBD
+KernelVersion:	TBD
+Contact:	Arm Ltd.
+Description:
+		Reports the partition mask exposed by this resource group.
+
+What:		/sys/bus/platform/devices/[a-f0-9].panthor-arbitration/arbiter.[0-3]/access_windows_mask
+Date:		TBD
+KernelVersion:	TBD
+Contact:	Arm Ltd.
+Description:
+		Reports the access window mask exposed by this resource group.
+
+What:		/sys/bus/platform/devices/[a-f0-9].panthor-arbitration/arbiter.[0-3]/slices_mask
+Date:		TBD
+KernelVersion:	TBD
+Contact:	Arm Ltd.
+Description:
+		Reports the slice mask exposed by this resource group.
+
+What:		/sys/bus/platform/devices/[a-f0-9].panthor-arbitration/arbiter.[0-3]/slices/slice.[0-7]/shader_count
+Date:		TBD
+KernelVersion:	TBD
+Contact:	Arm Ltd.
+Description:
+		Reports the number of shader cores available in this slice.
+
+What:		/sys/bus/platform/devices/[a-f0-9].panthor-arbitration/arbiter.[0-3]/slices/slice.[0-7]/nx_count
+Date:		TBD
+KernelVersion:	TBD
+Contact:	Arm Ltd.
+Description:
+		Reports the number of Neural Accelerators (NXs) available in this slice.
+		The value is provided by the nx_per_slice module parameter.
+
+What:		/sys/bus/platform/devices/[a-f0-9].panthor-arbitration/arbiter.[0-3]/slices/slice.[0-7]/partition
+Date:		TBD
+KernelVersion:	TBD
+Contact:	Arm Ltd.
+Description:
+		Reports the partition currently owning this slice, or -1 if
+		the slice is not assigned to any partition.
+
+What:		/sys/bus/platform/devices/[a-f0-9].panthor-arbitration/arbiter.[0-3]/partitions/partition.[0-3]/assigned_slices
+Date:		TBD
+KernelVersion:	TBD
+Contact:	Arm Ltd.
+Description:
+		Configures the assigned slices for this partition.
+		The value is a slice mask.
+		Writes can fail if the mask contains slices outside this
+		resource group, if the mask is sparse, if any requested slice
+		is assigned to another partition, or if the re-partitioning
+		operation is not available or fails.
+
+
+
+What:		/sys/bus/platform/devices/[a-f0-9].panthor-arbitration/arbiter.[0-3]/partitions/partition.[0-3]/assigned_access_windows
+Date:		TBD
+KernelVersion:	TBD
+Contact:	Arm Ltd.
+Description:
+		Configures the enabled access windows (AW) for this partition.
+		AWs that are not enabled will fail to probe with -ETIMEDOUT.
+
+What:		/sys/bus/platform/drivers/panthor/module/parameters/yield_now_enabled
+Date:		TBD
+KernelVersion:	TBD
+Contact:	Arm Ltd.
+Description:
+		Enable YIELD_NOW/YIELD_IDLE support. Default enabled.
+		This feature allows accelerating the switching of the GPU AWs
+		by requesting an active AW instance to stop using the GPU
+		immediately.
+
+		When `yield_timeout` has expired, the driver will treat the
+		situation as a `GPU_LOST`. The AW would have been forcefully
+		disconnected, resulting in the GPU not being available.
+		This scenario is not common but could occur when the GPU is
+		heavily loaded.
+
+
+
+What:		/sys/bus/platform/drivers/panthor-arbitration/module/parameters/nx_per_slice
+Date:		TBD
+KernelVersion:	TBD
+Contact:	Arm Ltd.
+Description:
+		Configures the number of Neural Accelerators (NXs) per slice for
+		automotive multipartition GPUs.
+
+		The value is encoded as a 64-bit integer where byte x contains
+		the NX count for slice x.
+
+		For example, 0x0000000001010101 means one NX on slices 0..3.
+		This value is used to derive max_nx_count reported through
+		Panthor userspace interfaces.
+
+		Default: 0x0
+
+
+
+What:		/sys/bus/platform/drivers/panthor/module/parameters/panthor_fw_log_enable
+Date:		TBD
+KernelVersion:	TBD
+Contact:	Arm Ltd.
+Description:
+		Enable firmware logging. This feature allows dumping FW logs
+		to a trace bufffer exposed to the user space as a debugfs
+		interface. Refer to the `fwlog` description for more details.
+
+		The module parameter is a boolean flag: `true` or `false`
+
+What:		/sys/bus/platform/drivers/panthor/module/parameters/panthor_fw_log_pages
+Date:		TBD
+KernelVersion:	TBD
+Contact:	Arm Ltd.
+Description:
+		Configure the number of pages allocated for FW logging. By default, 4 pages are reserved
+		for this if the `panthor_fw_log_enable` option is selected.

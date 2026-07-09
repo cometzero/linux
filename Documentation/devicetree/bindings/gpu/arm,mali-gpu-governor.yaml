@@ -1,0 +1,537 @@
+# SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+# Copyright 2024 ARM Limited. All rights reserved.
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/gpu/arm,mali-gpu-governor.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Panthor Governor for ARM GPUs
+
+maintainers:
+  - ARM Ltd.
+
+description: |
+  The Panthor governor implements support for DevFreq on ARM GPUs.
+  Power usage is calculated using Arm IPA (Intelligent Power Allocation).
+  It implements support for DVFS/DCS.
+
+  * This driver can operate in 2 modes:
+    - DEVFREQ_GOV_SIMPLE_ONDEMAND: Reports DevFreq status and controls
+                                   clock, supply, core mask of the top
+                                   level domain.
+    - DEVFREQ_GOV_PASSIVE: Controls clock and supply of a sub-domain
+                           based on its parent devfreq device.
+
+  * Example of GPU power domains:
+
+                         ┌───────────────────────────────────────────┐
+    top_clock ───────────► GPU top level                             |
+    top_supply ──────────►                                           |
+                         |  ┌──────────────────────────────────────┐ |
+    core_group_clock ───────► Core group: MMU, L2 cache, Tile, etc | |
+    core_group_supply ──────►                                      | |
+                         |  |  ┌────────────────────────────────┐  | |
+    shader_cores_clock ────────► Shader Cores                   |  | |
+    shader_cores_supply ───────►                                |  | |
+                         |  |  |  ┌────────────────────┐        |  | |
+    nx_clock ─────────────────────► Neural Accelerator |        |  | |
+    nx_supply ────────────────────►                    |        |  | |
+                         |  |  |  └────────────────────┘        |  | |
+                         |  |  └────────────────────────────────┘  | |
+                         |  └──────────────────────────────────────┘ |
+                         └───────────────────────────────────────────┘
+
+  When no 'reg' entry is provided, the GPU governor driver is
+  loaded with DEVFREQ_GOV_PASSIVE. In this mode the driver will
+  not monitor utilization. Instead it will register a passive
+  notifier with the parent devfreq instance.
+
+  At least one GPU governor in the hierarchy is expected to be
+  active: current design won't allow more than one active governor.
+  DevFreq target updates will be triggered by the active governor:
+  refer to example binding.
+
+  Passive GPU governors must depend on their parent governor. Refer
+  to the deps section in the example.
+
+  The driver relies on 'required-opps' in the OPP entries to define
+  the order of DevFreq updates. Passive governors are expected
+  to specify 'required-opps' pointing to OPPs in the table
+  associated with the active governor.
+
+properties:
+  compatible:
+    description:
+      You can append "simple-bus" to the list of compatible strings
+      to support top level governor with passive sub-domain governors.
+    const:
+      - arm,mali-gpu-governor
+      - simple-bus
+
+  reg:
+    minItems: 0
+    maxItems: 4 # Maximum number of partitions
+    description:
+      Register mappings to Governor register pages.
+      Active governor will have at least one register page.
+      Number of entries are expected same as number of register pages.
+      See example below for GPU specific mapping.
+
+      When no 'reg' entry is provided, the GPU governor driver is
+      loaded with DEVFREQ_GOV_PASSIVE.
+
+  clocks:
+    minItems: 1
+    maxItems: 1
+    description:
+      Phandle to the GPU clock.
+
+  clock-names:
+    minItems: 0
+    maxItems: 1
+    description:
+      Optional name of the clock domain. Used to retrieve the regulator.
+
+  domain-supply:
+    minItems: 0
+    maxItems: 1
+    description:
+      Optional phandle to the domain's regulator.
+
+  core-mask-operating-points:
+    minItems: 0
+    maxItems: 1
+    description:
+      Core mask operating point table containing reference core masks
+      (64bit word) to apply at a given frequencys (in Hz) and threshold.
+
+    patternProperties:
+      '^opp(-?[0-9]+)*$':
+        type: object
+        description:
+          One or more OPP nodes describing core_mask-frequency-threshold
+          combinations.
+
+        properties:
+          opp-hz:
+            description:
+              Frequency in Hz, expressed as a 64-bit big-endian integer.
+              This is a required property for all device nodes, unless another
+              "required" property to uniquely identify the OPP nodes exists.
+              Devices like power domains must have another (implementation
+              dependent) property.
+
+          opp-thresholds:
+            description:
+              Array of threashold used to determine which opp-core-mask to
+              apply. The selection logic is implemented in the driver and could
+              be modified based on device's profiles. The values are unique
+              threshold values defined as up-bounds. Once the threshold limit
+              is passed, the next core mask value is selected. Opposite logic
+              is applied when lower or equal. Usually when the max threshold is
+              reached, and the GPU requires more resources, DevFreq gets
+              involved and migrates to the next OPP.
+
+          opp-core-masks:
+            description:
+              Array of core masks to apply based on the opp-thresholds and
+              opp-hz. It is common to have different core mask values at low
+              opp-hz and rely on the single core mask value (all cores ON) at
+              mid/high opp-hz. This is to help lower the static power usage at
+              low opp-hz and prevent undesired power transitions at high
+              opp-hz, when GPU needs more resources.
+              Core mask value must not end up with disjoint sets of cores against
+              present cores in the GPU. System integrator is responsible for
+              setting valid core mask values in the array.
+
+  operating-points-v2:
+    minItems: 1
+    maxItems: 1
+    description:
+      Operating point table containing reference frequencies (in Hz) and
+      voltages (in uV) at which to operate.
+
+    patternProperties:
+      '^opp(-?[0-9]+)*$':
+        type: object
+        description:
+          One or more OPP nodes describing voltage-current-frequency
+          combinations. Their name isn't significant but their phandle can be
+          used to reference an OPP. These are mandatory except for the case
+          where the OPP table is present only to indicate dependency between
+          devices using the opp-shared property.
+
+        properties:
+          opp-hz:
+            description:
+              Frequency in Hz, expressed as a 64-bit big-endian integer.
+              This is a required property for all device nodes, unless another
+              "required" property to uniquely identify the OPP nodes exists.
+              Devices like power domains must have another (implementation
+              dependent) property.
+
+          opp-microvolt:
+            description: |
+              Voltage for the OPP
+
+              A single regulator's voltage is specified with an array of size
+              one. Notice that regulators are optional but this entry may still
+              be used to expose a fake voltage to user space.
+
+        required-opps:
+          description:
+            Optional field used if there is a dependent GPU governor in
+            DEVFREQ_GOV_PASSIVE mode. It contains the phandle to an OPP node in
+            the OPP table used by the dependent GPU governor module, which acts
+            as a "child" device.
+
+            This specifies the OPP of the child device to be used when the
+            current device operates at the current OPP.
+
+  power-model:
+    description:
+      The power model associated with the GPU Governor. It consists
+      of two main parts, an IPA model using the GPU's performance
+      counters for estimating real power usage; and a threshold value of GPU
+      activity to use the IPA model.
+
+      Note that the GPU Governor probes even without an IPA model
+      being specified for the target GPU. Then estimating power usage is
+      not supported by Governor. If IPA model is specified, then
+      'threshold-cycles' must be defined.
+
+    properties:
+      threshold-cycles:
+        description:
+          The threshold value used to decide when to use IPA power model for
+          calculating the estimated real power.
+
+          Measured in GPU cycles elapsed in the sampling period.
+
+      ipa-model:
+        description:
+          The IPA-based power model for the ARM GPU. This is a
+          dynamic power model based on the GPU's performance
+          counters.
+
+        properties:
+          scale:
+            minItems: 1
+            maxItems: 1
+            description:
+              A fixed multiplier to apply to the IPA
+              model's power coefficient just before
+              OPP scaling.
+
+          reference-voltage:
+            minItems: 1
+            maxItems: 1
+            description:
+              The weights specified below are derived at
+              a fixed reference voltage. This is used
+              to remove said voltage from the calculation
+              to get a unit-less dynamic coefficient.
+
+              Expressed in mV.
+
+          "#model-weights":
+            minItems: 1
+            maxItems: 1
+            description:
+              Number of model weights specified below.
+              Note that this number refers to the
+              count of 3-tuples consisting of
+              a (performance counter block ID, performance
+              counter offset, model coefficient), not
+              the number of entries in the array.
+
+          model-weights:
+            minItems: 1
+            maxItems: 40
+            description:
+              An array of 3-tuples consisting of
+              a (performance counter block ID, performance
+              counter offset, model coefficient).
+
+              The hardware supports requesting 40 counters for 5 blocks,
+              up to 8 counters per block.
+
+            required:
+              - id
+              - scale
+              - reference-voltage
+              - "#model-weights"
+              - model-weights
+
+  "#cooling-cells":
+    const: 1
+
+  dynamic-power-coefficient:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description:
+      A u32 value that represents the running time dynamic
+      power coefficient in units of uW/MHz/V^2. The
+      coefficient can either be calculated from power
+      measurements or derived by analysis.
+
+      The dynamic power consumption of the GPU is
+      proportional to the square of the Voltage (V) and
+      the clock frequency (f). The coefficient is used to
+      calculate the dynamic power as below -
+
+      Pdyn = dynamic-power-coefficient * V^2 * f
+
+      where voltage is in V, frequency is in MHz.
+
+  deps:
+    type: object
+    additionalProperties: false
+    properties:
+      suppliers:
+        type: object
+        patternProperties:
+          "^supplier@[0-9a-f]+$":
+            type: object
+            required: [remote]
+            properties:
+              remote:
+                $ref: /schemas/types.yaml#/definitions/phandle
+
+required:
+  - compatible
+  - reg
+  - clocks
+  - operating-points-v2
+  - "#cooling-cells"
+
+additionalProperties: false
+
+examples:
+  - |
+    core_mask_opp_table: core-mask-opp-table {
+      opp@30000000 {
+        opp-hz = /bits/ 64 <30000000>;
+        opp-thresholds = <40 100>;
+        opp-core-masks =  /bits/ 64 <0x1 0x3>;
+      };
+      opp@40000000 {
+        opp-hz = /bits/ 64 <40000000>;
+        opp-thresholds = <100>;
+        opp-core-masks =  /bits/ 64 <0x3>;
+      };
+      opp@50000000 {
+        opp-hz = /bits/ 64 <50000000>;
+        opp-thresholds = <100>;
+        opp-core-masks =  /bits/ 64 <0x5>;
+      };
+    };
+
+    gpu_opp_table: gpu-opp-table {
+      compatible = "operating-points-v2";
+
+      opp@50000000 {
+        opp-hz = /bits/ 64 <50000000>;
+        opp-microvolt = <820000>;
+        required-opps = <&cg_opp50000000>;
+      };
+
+      opp@40000000 {
+        opp-hz = /bits/ 64 <40000000>;
+        opp-microvolt = <720000>;
+        required-opps = <&cg_opp40000000>;
+      };
+
+      opp@30000000 {
+        opp-hz = /bits/ 64 <30000000>;
+        opp-microvolt = <620000>;
+        required-opps = <&cg_opp30000000>;
+      };
+    };
+
+    coregroup_opp_table: coregroup-opp-table {
+      compatible = "operating-points-v2";
+
+      cg_opp50000000: opp@50000000 {
+        opp-hz = /bits/ 64 <50000000>;
+        opp-microvolt = <820000>;
+        required-opps = <&sc_opp50000000>;
+      };
+
+      cg_opp40000000: opp@40000000 {
+        opp-hz = /bits/ 64 <40000000>;
+        opp-microvolt = <720000>;
+        required-opps = <&sc_opp40000000>;
+      };
+
+      cg_opp30000000: opp@30000000 {
+        opp-hz = /bits/ 64 <30000000>;
+        opp-microvolt = <620000>;
+        required-opps = <&sc_opp30000000>;
+      };
+    };
+
+    shadercores_opp_table: shadercores-opp-table {
+      compatible = "operating-points-v2";
+
+      sc_opp50000000: opp@50000000 {
+        opp-hz = /bits/ 64 <50000000>;
+        opp-microvolt = <800000>;
+        required-opps = <&nx_opp50000000>;
+      };
+
+      sc_opp40000000: opp@40000000 {
+        opp-hz = /bits/ 64 <40000000>;
+        opp-microvolt = <700000>;
+        required-opps = <&nx_opp40000000>;
+      };
+
+      sc_opp30000000: opp@30000000 {
+        opp-hz = /bits/ 64 <30000000>;
+        opp-microvolt = <700000>;
+        required-opps = <&nx_opp30000000>;
+      };
+    };
+
+    nx_opp_table: nx-opp-table {
+      compatible = "operating-points-v2";
+
+      nx_opp50000000: opp@50000000 {
+        opp-hz = /bits/ 64 <50000000>;
+        opp-microvolt = <820000>;
+      };
+
+      nx_opp40000000: opp@40000000 {
+        opp-hz = /bits/ 64 <40000000>;
+        opp-microvolt = <720000>;
+      };
+
+      nx_opp30000000: opp@30000000 {
+        opp-hz = /bits/ 64 <30000000>;
+        opp-microvolt = <620000>;
+      };
+    };
+
+    gpu_governor: gpu-governor {
+      compatible = "arm,mali-gpu-governor","simple-bus";
+      reg = <0xGOVERNOR_PT0_START 0xGOVERNOR_LENGTH>,
+            <0xGOVERNOR_PT1_START 0xGOVERNOR_LENGTH>,
+            <0xGOVERNOR_PT2_START 0xGOVERNOR_LENGTH>,
+            <0xGOVERNOR_PTn_START 0xGOVERNOR_LENGTH>;
+      clocks = <&gpu_clk>;
+      clock-names = "gpu";
+      gpu-supply = <&gpu_supply>;
+      operating-points-v2 = <&gpu_opp_table>;
+      core-mask-operating-points = <&core_mask_opp_table>;
+      dynamic-power-coefficient = <4687>;
+      power-model = <&power_model>;
+
+      governor_coregroup: governor-coregroup {
+        compatible = "arm,mali-gpu-governor","simple-bus";
+        clocks = <&coregroup_clk>;
+        clock-names = "cg";
+        cg-supply = <&coregroup_supply>;
+        operating-points-v2 = <&coregroup_opp_table>;
+        deps {
+          suppliers {
+            supplier@0 {
+              remote = <&gpu_governor>;
+            };
+          };
+        };
+
+        governor_shadercores: governor-shadercores {
+          compatible = "arm,mali-gpu-governor","simple-bus";
+          clocks = <&shadercores_clk>;
+          clock-names = "sc";
+          sc-supply = <&shadercores_supply>;
+          operating-points-v2 = <&shadercores_opp_table>;
+          deps {
+            suppliers {
+              supplier@0 {
+                remote = <&governor_coregroup>;
+              };
+            };
+          };
+
+          governor_nx: governor-nx {
+            compatible = "arm,mali-gpu-governor";
+            clocks = <&nx_clk>;
+            clock-names = "nx";
+            nx-supply = <&nx_supply>;
+            operating-points-v2 = <&nx_opp_table>;
+            deps {
+              suppliers {
+                supplier@0 {
+                  remote = <&governor_shadercores>;
+                };
+              };
+            };
+          };
+        };
+      };
+      deps {
+        suppliers {
+          supplier@0 {
+            remote = <&gpu_system>;
+          };
+        };
+      };
+    };
+
+    #define GPU_CNT_BLOCK_CSHW 0
+    #define GPU_CNT_BLOCK_MEMSYS 1
+    #define GPU_CNT_BLOCK_TILER 2
+    #define GPU_CNT_BLOCK_SC 3
+    #define GPU_CNT_BLOCK_NX 4
+
+    #define GPU_CNT_MEMSYS_L2_ANY_LOOKUP (25)
+    #define GPU_CNT_MEMSYS_L2_WRITE_LOOKUP (27)
+    #define GPU_CNT_MEMSYS_L2_EXT_AW_CNT_Q2 (50)
+
+    #define GPU_CNT_TILER_PRIM_FRUSTUM_CULLED (13)
+    #define GPU_CNT_TILER_IDVS_POS_SHAD_STALL (23)
+    #define GPU_CNT_TILER_PRIMASSY_STALL (32)
+
+    #define GPU_CNT_SC_LS_MEM_WRITE_SHORT (47)
+    #define GPU_CNT_SC_EXEC_CORE_OCCUPANCY_75 (66)
+    #define GPU_CNT_SC_EXEC_ISSUE_SLOT_0 (72)
+    #define GPU_CNT_SC_RT_RAYS_STARTED (84)
+    #define GPU_CNT_SC_TEX_CFCH_NUM_OUTPUT_OPERATIONS (87)
+    #define GPU_CNT_SC_FRAG_QUADS_HSR_BUF_TEST (102)
+    #define GPU_CNT_SC_FRAG_MAIN_PASS_STALLED_BY_PRE_PASS (105)
+
+    #define GPU_CNT_NX_DMA_WORKLOAD (9)
+    #define GPU_CNT_NX_PROCESSING (20)
+    #define GPU_CNT_NX_CE_SB_SRC1_TRANS (33)
+    #define GPU_CNT_NX_IR_DST_TRANS (48)
+    #define GPU_CNT_NX_VE_SB_SRC1_TRANS (69)
+    #define GPU_CNT_NX_VE_OP_RESIZE (77)
+
+    power_model: power-model {
+      threshold-cycles = <0>
+      ipa-model {
+          scale = <1>;
+          reference-voltage = <750>;
+          #model-weights = <19>;
+          model-weights =
+            <GPU_CNT_BLOCK_MEMSYS GPU_CNT_MEMSYS_L2_ANY_LOOKUP 173451>,
+            <GPU_CNT_BLOCK_MEMSYS GPU_CNT_MEMSYS_L2_WRITE_LOOKUP 47018>,
+            <GPU_CNT_BLOCK_MEMSYS GPU_CNT_MEMSYS_L2_EXT_AW_CNT_Q2 8757>,
+            <GPU_CNT_BLOCK_TILER GPU_CNT_TILER_PRIM_FRUSTUM_CULLED 840>,
+            <GPU_CNT_BLOCK_TILER GPU_CNT_TILER_IDVS_POS_SHAD_STALL 37457>,
+            <GPU_CNT_BLOCK_TILER GPU_CNT_TILER_PRIMASSY_STALL 8278>,
+            <GPU_CNT_BLOCK_SC GPU_CNT_SC_LS_MEM_WRITE_SHORT 11224>,
+            <GPU_CNT_BLOCK_SC GPU_CNT_SC_EXEC_CORE_OCCUPANCY_75 122468>,
+            <GPU_CNT_BLOCK_SC GPU_CNT_SC_EXEC_ISSUE_SLOT_0 155403>,
+            <GPU_CNT_BLOCK_SC GPU_CNT_SC_RT_RAYS_STARTED 1263>,
+            <GPU_CNT_BLOCK_SC GPU_CNT_SC_TEX_CFCH_NUM_OUTPUT_OPERATIONS 48281>,
+            <GPU_CNT_BLOCK_SC GPU_CNT_SC_FRAG_QUADS_HSR_BUF_TEST (-61180)>,
+            <GPU_CNT_BLOCK_SC GPU_CNT_SC_FRAG_MAIN_PASS_STALLED_BY_PRE_PASS 50494>,
+            <GPU_CNT_BLOCK_NX GPU_CNT_NX_DMA_WORKLOAD 88591>,
+            <GPU_CNT_BLOCK_NX GPU_CNT_NX_PROCESSING 31892>,
+            <GPU_CNT_BLOCK_NX GPU_CNT_NX_CE_SB_SRC1_TRANS 5397>,
+            <GPU_CNT_BLOCK_NX GPU_CNT_NX_IR_DST_TRANS (-324917)>,
+            <GPU_CNT_BLOCK_NX GPU_CNT_NX_VE_SB_SRC1_TRANS (-33907)>,
+            <GPU_CNT_BLOCK_NX GPU_CNT_NX_VE_OP_RESIZE 14315>;
+        };
+    };

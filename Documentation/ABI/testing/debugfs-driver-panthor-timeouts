@@ -1,0 +1,23 @@
+What:           /sys/kernel/debug/dri/[0-9]*/csg_rotation_timer_us
+Date:           TBD
+KernelVersion:  TBD
+Contact:        Arm Ltd.
+Description:
+		This attribute in microseconds programs CSG rotation timer
+		register. CSG rotation timer controls how frequently the CSG
+		scheduler in firmware rotates same priority CSG sets and same
+		priority CSGs within a CSG set.
+
+		Max (on silicon): ANR (Application Not Responding) Timeout
+		Default: CONFIG_DRM_PANTHOR_CSG_ROTATION_TIMEOUT_BASE_US
+
+What:           /sys/kernel/debug/dri/[0-9]*/job_timeout_ms
+Date:           TBD
+KernelVersion:  TBD
+Contact:        Arm Ltd.
+Description:
+		This attribute in milliseconds configures the timeout value to
+		wait for XGS jobs to finish.
+
+		Max (on silicon): ANR (Application Not Responding) Timeout
+		Default: CONFIG_DRM_PANTHOR_JOB_TIMEOUT_MS

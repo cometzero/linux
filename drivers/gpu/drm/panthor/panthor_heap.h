@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0 or MIT */
 /* Copyright 2023 Collabora ltd. */
+/* Copyright 2025 ARM Limited. All rights reserved. */
 
 #ifndef __PANTHOR_HEAP_H__
 #define __PANTHOR_HEAP_H__
@@ -17,7 +18,7 @@ int panthor_heap_create(struct panthor_heap_pool *pool,
 			u32 target_in_flight,
 			u64 *heap_ctx_gpu_va,
 			u64 *first_chunk_gpu_va);
-int panthor_heap_destroy(struct panthor_heap_pool *pool, u32 handle);
+int panthor_heap_destroy(struct panthor_heap_pool *pool, unsigned long handle);
 
 struct panthor_heap_pool *
 panthor_heap_pool_create(struct panthor_device *ptdev, struct panthor_vm *vm);
@@ -37,5 +38,6 @@ int panthor_heap_grow(struct panthor_heap_pool *pool,
 int panthor_heap_return_chunk(struct panthor_heap_pool *pool,
 			      u64 heap_gpu_va,
 			      u64 chunk_gpu_va);
-
+unsigned long panthor_heap_pool_get_unused_pages(struct panthor_heap_pool *pool);
+unsigned long panthor_heap_pool_free_unused_pages(struct panthor_heap_pool *pool);
 #endif

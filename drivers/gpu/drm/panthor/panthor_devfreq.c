@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0 or MIT
 /* Copyright 2019 Collabora ltd. */
+/* Copyright 2025 ARM Limited. All rights reserved. */
 
 #include <linux/clk.h>
 #include <linux/devfreq.h>
@@ -12,12 +13,21 @@
 #include "panthor_devfreq.h"
 #include "panthor_device.h"
 
+#ifdef CONFIG_DRM_PANTHOR_DVFS_POLLING_MS
+#define PANTHOR_DVFS_POLLING_MS CONFIG_DRM_PANTHOR_DVFS_POLLING_MS
+#else
+#define PANTHOR_DVFS_POLLING_MS 50 /* ~3 frames */
+#endif
+
 /**
  * struct panthor_devfreq - Device frequency management
  */
 struct panthor_devfreq {
 	/** @devfreq: devfreq device. */
 	struct devfreq *devfreq;
+
+	/** @cdev: cooling device. */
+	struct thermal_cooling_device *cdev;
 
 	/** @gov_data: Governor data. */
 	struct devfreq_simple_ondemand_data gov_data;
@@ -92,7 +102,7 @@ static int panthor_devfreq_get_dev_status(struct device *dev,
 	struct panthor_devfreq *pdevfreq = ptdev->devfreq;
 	unsigned long irqflags;
 
-	status->current_frequency = clk_get_rate(ptdev->clks.core);
+	status->current_frequency = clk_get_rate(ptdev->clks.core.clk);
 
 	spin_lock_irqsave(&pdevfreq->lock, irqflags);
 
@@ -117,7 +127,7 @@ static int panthor_devfreq_get_dev_status(struct device *dev,
 
 static struct devfreq_dev_profile panthor_devfreq_profile = {
 	.timer = DEVFREQ_TIMER_DELAYED,
-	.polling_ms = 50, /* ~3 frames */
+	.polling_ms = PANTHOR_DVFS_POLLING_MS,
 	.target = panthor_devfreq_target,
 	.get_dev_status = panthor_devfreq_get_dev_status,
 };
@@ -131,7 +141,6 @@ int panthor_devfreq_init(struct panthor_device *ptdev)
 	 * the coupling logic deal with voltage updates.
 	 */
 	static const char * const reg_names[] = { "mali", NULL };
-	struct thermal_cooling_device *cooling;
 	struct device *dev = ptdev->base.dev;
 	struct panthor_devfreq *pdevfreq;
 	struct dev_pm_opp *opp;
@@ -144,6 +153,10 @@ int panthor_devfreq_init(struct panthor_device *ptdev)
 		return -ENOMEM;
 
 	ptdev->devfreq = pdevfreq;
+
+	/* Skip initialization of devfreq if clocks are disabled */
+	if (!ptdev->clks.core.clk)
+		return 0;
 
 	ret = devm_pm_opp_set_regulators(dev, reg_names);
 	if (ret) {
@@ -161,7 +174,7 @@ int panthor_devfreq_init(struct panthor_device *ptdev)
 
 	panthor_devfreq_reset(pdevfreq);
 
-	cur_freq = clk_get_rate(ptdev->clks.core);
+	cur_freq = clk_get_rate(ptdev->clks.core.clk);
 
 	/* Regulator coupling only takes care of synchronizing/balancing voltage
 	 * updates, but the coupled regulator needs to be enabled manually.
@@ -236,33 +249,50 @@ int panthor_devfreq_init(struct panthor_device *ptdev)
 		return ret;
 	}
 
-	cooling = devfreq_cooling_em_register(pdevfreq->devfreq, NULL);
-	if (IS_ERR(cooling))
+	pdevfreq->cdev = devfreq_cooling_em_register(pdevfreq->devfreq, NULL);
+	if (IS_ERR(pdevfreq->cdev))
 		DRM_DEV_INFO(dev, "Failed to register cooling device\n");
 
 	return 0;
 }
 
-void panthor_devfreq_resume(struct panthor_device *ptdev)
+void panthor_devfreq_term(struct panthor_device *ptdev)
 {
 	struct panthor_devfreq *pdevfreq = ptdev->devfreq;
 
-	if (!pdevfreq->devfreq)
+	if (!pdevfreq || !pdevfreq->cdev)
+		return;
+
+	devfreq_cooling_unregister(pdevfreq->cdev);
+	pdevfreq->cdev = NULL;
+}
+
+void panthor_devfreq_resume(struct panthor_device *ptdev)
+{
+	struct panthor_devfreq *pdevfreq = ptdev->devfreq;
+	int ret;
+
+	if (!pdevfreq || !pdevfreq->devfreq)
 		return;
 
 	panthor_devfreq_reset(pdevfreq);
 
-	drm_WARN_ON(&ptdev->base, devfreq_resume_device(pdevfreq->devfreq));
+	ret = devfreq_resume_device(pdevfreq->devfreq);
+	if (ret)
+		drm_err(&ptdev->base, "Failed to resume devfreq: %d", ret);
 }
 
 void panthor_devfreq_suspend(struct panthor_device *ptdev)
 {
 	struct panthor_devfreq *pdevfreq = ptdev->devfreq;
+	int ret;
 
-	if (!pdevfreq->devfreq)
+	if (!pdevfreq || !pdevfreq->devfreq)
 		return;
 
-	drm_WARN_ON(&ptdev->base, devfreq_suspend_device(pdevfreq->devfreq));
+	ret = devfreq_suspend_device(pdevfreq->devfreq);
+	if (ret)
+		drm_err(&ptdev->base, "Failed to suspend devfreq: %d", ret);
 }
 
 void panthor_devfreq_record_busy(struct panthor_device *ptdev)
@@ -270,7 +300,7 @@ void panthor_devfreq_record_busy(struct panthor_device *ptdev)
 	struct panthor_devfreq *pdevfreq = ptdev->devfreq;
 	unsigned long irqflags;
 
-	if (!pdevfreq->devfreq)
+	if (!pdevfreq || !pdevfreq->devfreq)
 		return;
 
 	spin_lock_irqsave(&pdevfreq->lock, irqflags);
@@ -286,7 +316,7 @@ void panthor_devfreq_record_idle(struct panthor_device *ptdev)
 	struct panthor_devfreq *pdevfreq = ptdev->devfreq;
 	unsigned long irqflags;
 
-	if (!pdevfreq->devfreq)
+	if (!pdevfreq || !pdevfreq->devfreq)
 		return;
 
 	spin_lock_irqsave(&pdevfreq->lock, irqflags);

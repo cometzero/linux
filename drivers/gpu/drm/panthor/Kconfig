@@ -7,13 +7,17 @@ config DRM_PANTHOR
 	depends on !GENERIC_ATOMIC64  # for IOMMU_IO_PGTABLE_LPAE
 	depends on MMU
 	select DEVFREQ_GOV_SIMPLE_ONDEMAND
+	select DMABUF_HEAPS
 	select DRM_EXEC
-	select DRM_GEM_SHMEM_HELPER
 	select DRM_GPUVM
 	select DRM_SCHED
 	select IOMMU_IO_PGTABLE_LPAE
 	select IOMMU_SUPPORT
+	select MMU_NOTIFIER
+	select HMM_MIRROR
 	select PM_DEVFREQ
+	select TRACE_GPU_MEM
+	select WANT_DEV_COREDUMP
 	help
 	  DRM driver for ARM Mali CSF-based GPUs.
 
@@ -21,3 +25,57 @@ config DRM_PANTHOR
 
 	  Note that the Mali-G68 and Mali-G78, while Valhall architecture, will
 	  be supported with the panfrost driver as they are not CSF GPUs.
+
+config DRM_PANTHOR_FW_SCHED
+	bool "Panthor Firmware based Scheduler"
+	depends on DRM_PANTHOR
+	default y
+	help
+	  Enables Firmware based scheduling functionality.
+	  TODO: Migrate to runtime selection of Scheduler.
+
+config DRM_PANTHOR_VIRT
+	tristate "Panthor (Virtualization support for ARM Mali CSF-based GPUs)"
+	depends on DRM_PANTHOR
+	depends on OF
+	default m
+	help
+	  Enable for Virtualization support on ARM Mali CSF-based GPUs.
+
+config DRM_PANTHOR_GOVERNOR
+	tristate "Panthor (Governor support for ARM Mali CSF-based GPUs)"
+	depends on DRM_PANTHOR
+	depends on PM_DEVFREQ
+	default m
+	select DEVFREQ_GOV_SIMPLE_ONDEMAND
+	select DEVFREQ_GOV_PASSIVE
+	help
+	  Enable for Governor support on ARM Mali CSF-based GPUs.
+
+	  Using the devfreq framework and, by default, the simple on-demand
+	  governor, the frequency of Mali will be dynamically selected from the
+	  available OPPs.
+
+config DRM_PANTHOR_FENCE_SIGNAL_TIMEOUT_DUMP
+	bool "Panthor fence signal timeout dump"
+	depends on DRM_PANTHOR
+	default n
+	help
+	  Enable fence signal timeout information dump.
+
+menu "drm/panthor Debugging"
+depends on DRM_PANTHOR
+depends on EXPERT
+source "drivers/gpu/drm/panthor/Kconfig.debug"
+endmenu
+
+menu "drm/panthor/governor Debugging"
+depends on DRM_PANTHOR_GOVERNOR
+depends on KUNIT
+source "drivers/gpu/drm/panthor/governor/Kconfig.debug"
+endmenu
+
+menu "drm/panthor Profile Guided Optimization"
+depends on DRM_PANTHOR
+source "drivers/gpu/drm/panthor/Kconfig.profile"
+endmenu

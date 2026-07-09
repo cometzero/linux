@@ -1,0 +1,7 @@
+The Panthor Kernel Driver software is licensed to you under GPL-2.0 or MIT License,
+exception applied to the `drivers/gpu/drm/panthor/iommu/` folder licenced as
+GPL-2.0-only. Its content has been copied from `drivers/iommu/` without alteration
+of the original License.
+
+Portions of the Panthor Kernel Driver software relate to calls/requests to
+Linux API functions.

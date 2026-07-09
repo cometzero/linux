@@ -1,0 +1,59 @@
+What:		/sys/kernel/debug/dri/[0-9]*/core_mask
+Date:		TBD
+KernelVersion:	TBD
+Contact:	Arm Ltd.
+Description:
+		Debug interface allowing a user to specify the shader and/or
+		neural core mask.
+
+		`core_mask` debugfs entry is only available when `always_on`
+		power policy is selected.
+		By default, `core_mask` contains all available shader and
+		neural cores.
+
+		The `core_mask` value is reset whenever the power policy is
+		changed. `core_mask` must enable at least one core of each
+		available shader and neural cores.
+
+		Provided `core_mask` must be a subset of available shader
+		and neural cores.
+
+What:		/sys/kernel/debug/dri/[0-9]*/fwlog/log
+Date:		TBD
+KernelVersion:	TBD
+Contact:	Arm Ltd.
+Description:
+		Debug interface allowing a user to dump verbose GPU FW logs.
+		Those logs may contain useful information to debug the state of
+		the FW, MCU, active/idle jobs.
+		One may find it helpful to debug hangs or failing jobs.
+		The interface does not prevent overflow of the dump buffer.
+		The log levels are split across two different toggles, a verbosity
+		level and a category level, each one configured separately.
+
+What:		/sys/kernel/debug/dri/[0-9]*/fwlog/verbosity
+Date:		TBD
+KernelVersion:	TBD
+Contact:	Arm Ltd.
+Description:
+		Configuration interface for the verbosity of the FW logs.
+		By default, the maximal verbosity is used to enable logging on boot.
+
+What:		/sys/kernel/debug/dri/[0-9]*/fwlog/enable_mask
+Date:		TBD
+KernelVersion:	TBD
+Contact:	Arm Ltd.
+Description:
+		Configuration interface for the FW log enable mask. Each of the bits
+		selects a subcomponent of the FW to emit logs. By default, all of the
+		bits are set, but this may interfere with timing-sensitive operations.
+
+What:		/sys/kernel/debug/dri/[0-9]*/fwlog/auto_emit_ms
+Date:		TBD
+KernelVersion:	TBD
+Contact:	Arm Ltd.
+Description:
+		Configuration interface for periodically emitting the FW logs to dmesg,
+		taking a timestamp in milliseconds. A zero value disables the feature,
+		whereas a non-zero value will prevent the `log` node from being
+		accessed.

@@ -1,16 +1,23 @@
 // SPDX-License-Identifier: GPL-2.0 or MIT
 /* Copyright 2023 Collabora ltd. */
+/* Copyright 2025 ARM Limited. All rights reserved. */
 
 #include <linux/iosys-map.h>
 #include <linux/rwsem.h>
+#include <linux/shmem_fs.h>
+#include <linux/idr.h>
 
 #include <drm/panthor_drm.h>
 
 #include "panthor_device.h"
 #include "panthor_gem.h"
+#include "panthor_gpu.h"
 #include "panthor_heap.h"
+#include "panthor_hw.h"
 #include "panthor_mmu.h"
+#include "panthor_props.h"
 #include "panthor_regs.h"
+#include "panthor_trace.h"
 
 /*
  * The GPU heap context is an opaque structure used by the GPU to track the
@@ -19,6 +26,8 @@
  * required to be GPU cache line aligned.
  */
 #define HEAP_CONTEXT_SIZE	32
+
+static DEFINE_IDA(panthor_heap_ida);
 
 /**
  * struct panthor_heap_chunk_header - Heap chunk header
@@ -44,6 +53,9 @@ struct panthor_heap_chunk {
 
 	/** @bo: Buffer object backing the heap chunk. */
 	struct panthor_kernel_bo *bo;
+
+	/** @purged: true if the heap chunk is removed from panthor_heap::chunks */
+	bool purged;
 };
 
 /**
@@ -70,9 +82,18 @@ struct panthor_heap {
 
 	/** @chunk_count: Number of heap chunks currently allocated. */
 	u32 chunk_count;
+
+	/** @id: Integer to uniquely identify panthor_heaps. */
+	unsigned int id;
 };
 
 #define MAX_HEAPS_PER_POOL    128
+
+/*
+ * Mark added on an entry of heap pool Xarray to identify if the heap has been
+ * fully initialized and can be accessed elsewhere in the driver code.
+ */
+#define HEAP_REGISTERED XA_MARK_1
 
 /**
  * struct panthor_heap_pool - Pool of heap contexts
@@ -98,16 +119,25 @@ struct panthor_heap_pool {
 	/** @gpu_contexts: Buffer object containing the GPU heap contexts. */
 	struct panthor_kernel_bo *gpu_contexts;
 
+	/** @heap_purge_list: List of unmapped heap chunks */
+	struct list_head heap_purge_list;
+
+	/** @heap_purge_lock: Mutex lock protecting the heap_purge_list */
+	struct mutex heap_purge_lock;
+
+	/**
+	 * @heap_purge_work: Workqueue that traverses the heap_purge_list and destroys
+	 * the kernel buffer object of each heap chunk in the list.
+	 */
+	struct work_struct heap_purge_work;
+
 	/** @size: Size of all chunks across all heaps in the pool. */
 	atomic_t size;
 };
 
 static int panthor_heap_ctx_stride(struct panthor_device *ptdev)
 {
-	u32 l2_features = ptdev->gpu_info.l2_features;
-	u32 gpu_cache_line_size = GPU_L2_FEATURES_LINE_SIZE(l2_features);
-
-	return ALIGN(HEAP_CONTEXT_SIZE, gpu_cache_line_size);
+	return ALIGN(HEAP_CONTEXT_SIZE, ptdev->props->l2_line_size);
 }
 
 static int panthor_get_heap_ctx_offset(struct panthor_heap_pool *pool, int id)
@@ -121,42 +151,266 @@ static void *panthor_get_heap_ctx(struct panthor_heap_pool *pool, int id)
 	       panthor_get_heap_ctx_offset(pool, id);
 }
 
+static u64 panthor_get_heap_ctx_phys(struct panthor_heap_pool *pool, int id)
+{
+	u32 offset_in_bytes = panthor_get_heap_ctx_offset(pool, id);
+	u32 offset_within_page = offset_in_bytes & ~PAGE_MASK;
+	u32 page_index = offset_in_bytes >> PAGE_SHIFT;
+	u64 heap_ctx_phys =
+		page_to_phys(to_panthor_bo(pool->gpu_contexts->obj)->backing.pages[page_index]);
+
+	return heap_ctx_phys + offset_within_page;
+}
+
+static void free_purged_chunks(struct panthor_heap_pool *pool)
+{
+	if (!pool->ptdev->heap_purge_enabled)
+		return;
+
+	mutex_lock(&pool->heap_purge_lock);
+	while (!list_empty(&pool->heap_purge_list)) {
+		struct panthor_heap_chunk *chunk =
+			list_first_entry(&pool->heap_purge_list,
+					 struct panthor_heap_chunk,
+					 node);
+		list_del(&chunk->node);
+		mutex_unlock(&pool->heap_purge_lock);
+
+		if (likely(chunk->purged)) {
+			panthor_vm_unlink_purged_kbo(chunk->bo);
+			drm_gem_object_put(chunk->bo->obj);
+			kfree(chunk->bo);
+		} else {
+			panthor_kernel_bo_destroy(chunk->bo);
+		}
+		kfree(chunk);
+
+		mutex_lock(&pool->heap_purge_lock);
+	}
+	mutex_unlock(&pool->heap_purge_lock);
+}
+
+static void free_purged_chunks_work(struct work_struct *work)
+{
+	struct panthor_heap_pool *pool = container_of(work, struct panthor_heap_pool,
+						      heap_purge_work);
+
+	free_purged_chunks(pool);
+}
+
+static int free_chunk(struct panthor_heap_pool *pool,
+		      struct panthor_heap *heap, u64 chunk_gpu_va,
+		      u64 *chunk_hdr_val)
+{
+	struct panthor_heap_chunk *chunk, *tmp, *removed = NULL;
+	int ret = -EINVAL;
+
+	mutex_lock(&heap->lock);
+	list_for_each_entry_safe(chunk, tmp, &heap->chunks, node) {
+		if (panthor_kernel_bo_gpuva(chunk->bo) == chunk_gpu_va) {
+			removed = chunk;
+			list_del(&chunk->node);
+			heap->chunk_count--;
+			break;
+		}
+	}
+	mutex_unlock(&heap->lock);
+
+	if (removed) {
+		struct panthor_device *ptdev = removed->bo->ptdev;
+		struct drm_gem_object *obj = removed->bo->obj;
+		struct panthor_gem_object *pobj = to_panthor_bo(obj);
+
+		if (chunk_hdr_val) {
+			u64 chunk_phys = page_to_phys(pobj->backing.pages[0]);
+
+			ret = panthor_gpu_pa_range_flush_caches(ptdev, chunk_phys, 8,
+								CACHE_CLEAN | CACHE_INV,
+								true, false, false);
+			if (ret) {
+				guard(mutex)(&heap->lock);
+				/* Can't free the chunk due to error, add it back to the list */
+				list_add(&removed->node, &heap->chunks);
+				heap->chunk_count++;
+				return ret;
+			}
+
+			*chunk_hdr_val = *((u64 *)removed->bo->kmap);
+		}
+
+		trace_panthor_tiler_heap_free_chunk(pool->ptdev, pool->vm,
+						    heap->id, chunk->bo);
+
+		if (likely(dma_resv_trylock(obj->resv))) {
+			panthor_kernel_bo_vunmap_locked(removed->bo);
+			panthor_vm_unmap_pages_direct(pobj->exclusive_vm, chunk_gpu_va,
+						      heap->chunk_size);
+
+			drm_WARN_ON_ONCE(&ptdev->base, refcount_read(&pobj->backing.pin_count));
+			panthor_gem_dev_map_cleanup_locked(pobj);
+			panthor_gem_backing_cleanup_locked(pobj);
+			mutex_lock(&obj->gpuva.lock);
+			panthor_gem_update_reclaim_state_locked(pobj, NULL);
+			mutex_unlock(&obj->gpuva.lock);
+
+			/* Our goal here is to return as much of the memory as
+			 * is possible back to the system as we are called from OOM.
+			 * To do this we must instruct the shmfs to drop all of its
+			 * backing pages, *now*.
+			 */
+			shmem_truncate_range(file_inode(obj->filp), 0, (loff_t)-1);
+
+			invalidate_mapping_pages(file_inode(obj->filp)->i_mapping, 0, (loff_t)-1);
+			dma_resv_unlock(obj->resv);
+
+			removed->purged = true;
+			ret = 0;
+		}
+
+		scoped_guard(mutex, &pool->heap_purge_lock)
+			list_add(&chunk->node, &pool->heap_purge_list);
+	}
+
+	return ret;
+}
+
+static u32 free_chunks_in_free_list(struct panthor_heap_pool *pool,
+				    struct panthor_heap *heap,
+				    unsigned long heap_id)
+{
+	u32 freed_chunks = 0;
+	u64 *heap_ctx = panthor_get_heap_ctx(pool, heap_id);
+	u64 chunk_gpu_va;
+	u64 chunk_hdr_val;
+	u64 heap_ctx_phys = panthor_get_heap_ctx_phys(pool, heap_id);
+	int ret = 0;
+
+	ret = panthor_gpu_pa_range_flush_caches(pool->ptdev, heap_ctx_phys, 8,
+						CACHE_CLEAN | CACHE_INV,
+						true, false, false);
+	if (ret)
+		return freed_chunks;
+
+	/* Extract the first chunk address from the context's free_list_head */
+	chunk_hdr_val = *heap_ctx;
+	chunk_gpu_va = chunk_hdr_val & GENMASK_ULL(63, 12);
+
+	while (chunk_gpu_va) {
+		ret = free_chunk(pool, heap, chunk_gpu_va, &chunk_hdr_val);
+		if (ret)
+			break;
+
+		freed_chunks++;
+		/* extract the next chunk address */
+		chunk_gpu_va = chunk_hdr_val & GENMASK_ULL(63, 12);
+	}
+
+	*heap_ctx = chunk_hdr_val;
+
+	return freed_chunks;
+}
+
+static unsigned long panthor_heap_free_unused_pages(struct panthor_heap_pool *pool,
+						    struct panthor_heap *heap,
+						    unsigned long heap_id)
+{
+	u32 freed_chunks = 0;
+	unsigned long freed_pages;
+
+	freed_chunks = free_chunks_in_free_list(pool, heap, heap_id);
+	freed_pages = freed_chunks * PFN_UP(heap->chunk_size);
+
+	if (freed_chunks)
+		schedule_work(&pool->heap_purge_work);
+
+	return freed_pages;
+}
+
+unsigned long panthor_heap_pool_get_unused_pages(struct panthor_heap_pool *pool)
+{
+	struct panthor_heap *heap;
+	unsigned long i;
+	unsigned long size = 0;
+
+	down_read(&pool->lock);
+	xa_for_each_marked(&pool->xa, i, heap, HEAP_REGISTERED) {
+		mutex_lock(&heap->lock);
+		if (heap->chunk_count)
+			size += (heap->chunk_count - 1) * heap->chunk_size;
+		mutex_unlock(&heap->lock);
+	}
+	up_read(&pool->lock);
+
+	return size >>= PAGE_SHIFT;
+}
+
+unsigned long panthor_heap_pool_free_unused_pages(struct panthor_heap_pool *pool)
+{
+	struct panthor_heap *heap;
+	unsigned long i;
+	unsigned long freed_pages = 0;
+
+	down_read(&pool->lock);
+	xa_for_each_marked(&pool->xa, i, heap, HEAP_REGISTERED)
+		freed_pages += panthor_heap_free_unused_pages(pool, heap, i);
+	up_read(&pool->lock);
+
+	return freed_pages;
+}
+
+static void panthor_heap_pool_purge_init(struct panthor_heap_pool *pool)
+{
+	INIT_WORK(&pool->heap_purge_work, free_purged_chunks_work);
+	mutex_init(&pool->heap_purge_lock);
+	INIT_LIST_HEAD(&pool->heap_purge_list);
+}
+
 static void panthor_free_heap_chunk(struct panthor_heap_pool *pool,
 				    struct panthor_heap *heap,
 				    struct panthor_heap_chunk *chunk)
 {
+	trace_panthor_tiler_heap_free_chunk(pool->ptdev, pool->vm, heap->id, chunk->bo);
+
 	mutex_lock(&heap->lock);
 	list_del(&chunk->node);
 	heap->chunk_count--;
 	mutex_unlock(&heap->lock);
 
-	atomic_sub(heap->chunk_size, &pool->size);
-
-	panthor_kernel_bo_destroy(chunk->bo);
-	kfree(chunk);
+	if (pool->ptdev->heap_purge_enabled) {
+		scoped_guard(mutex, &pool->heap_purge_lock)
+			list_add(&chunk->node, &pool->heap_purge_list);
+	} else {
+		atomic_sub(heap->chunk_size, &pool->size);
+		panthor_kernel_bo_destroy(chunk->bo);
+		kfree(chunk);
+	}
 }
 
 static int panthor_alloc_heap_chunk(struct panthor_heap_pool *pool,
+				    struct panthor_vm *vm,
 				    struct panthor_heap *heap,
-				    bool initial_chunk)
+				    bool initial_chunk,
+				    struct panthor_heap_chunk **new_chunk_p)
 {
 	struct panthor_heap_chunk *chunk;
 	struct panthor_heap_chunk_header *hdr;
 	int ret;
+	u32 kbo_flags = 0;
 
 	chunk = kmalloc(sizeof(*chunk), GFP_KERNEL);
 	if (!chunk)
 		return -ENOMEM;
 
-	chunk->bo = panthor_kernel_bo_create(pool->ptdev, pool->vm, heap->chunk_size,
-					     DRM_PANTHOR_BO_NO_MMAP,
-					     DRM_PANTHOR_VM_BIND_OP_MAP_NOEXEC,
-					     PANTHOR_VM_KERNEL_AUTO_VA,
-					     "Tiler heap chunk");
+
+	chunk->bo = panthor_kernel_bo_create(
+		pool->ptdev, vm, heap->chunk_size, DRM_PANTHOR_BO_NO_MMAP,
+		kbo_flags, DRM_PANTHOR_VM_BIND_OP_MAP_NOEXEC,
+		PANTHOR_VM_KERNEL_AUTO_VA, "tiler_heap_chunk");
 	if (IS_ERR(chunk->bo)) {
 		ret = PTR_ERR(chunk->bo);
 		goto err_free_chunk;
 	}
+
 
 	ret = panthor_kernel_bo_vmap(chunk->bo);
 	if (ret)
@@ -164,6 +418,8 @@ static int panthor_alloc_heap_chunk(struct panthor_heap_pool *pool,
 
 	hdr = chunk->bo->kmap;
 	memset(hdr, 0, sizeof(*hdr));
+
+	chunk->purged = false;
 
 	if (initial_chunk && !list_empty(&heap->chunks)) {
 		struct panthor_heap_chunk *prev_chunk;
@@ -178,12 +434,19 @@ static int panthor_alloc_heap_chunk(struct panthor_heap_pool *pool,
 			    (heap->chunk_size >> 12);
 	}
 
-	panthor_kernel_bo_vunmap(chunk->bo);
+	if (!pool->ptdev->heap_purge_enabled)
+		panthor_kernel_bo_vunmap(chunk->bo);
 
-	mutex_lock(&heap->lock);
-	list_add(&chunk->node, &heap->chunks);
-	heap->chunk_count++;
-	mutex_unlock(&heap->lock);
+	trace_panthor_tiler_heap_chunk_alloc(pool->ptdev, vm, heap->id, chunk->bo);
+
+	if (initial_chunk) {
+		mutex_lock(&heap->lock);
+		list_add(&chunk->node, &heap->chunks);
+		heap->chunk_count++;
+		mutex_unlock(&heap->lock);
+	}
+	if (new_chunk_p)
+		*new_chunk_p = chunk;
 
 	atomic_add(heap->chunk_size, &pool->size);
 
@@ -208,6 +471,7 @@ static void panthor_free_heap_chunks(struct panthor_heap_pool *pool,
 }
 
 static int panthor_alloc_heap_chunks(struct panthor_heap_pool *pool,
+				     struct panthor_vm *vm,
 				     struct panthor_heap *heap,
 				     u32 chunk_count)
 {
@@ -215,7 +479,7 @@ static int panthor_alloc_heap_chunks(struct panthor_heap_pool *pool,
 	u32 i;
 
 	for (i = 0; i < chunk_count; i++) {
-		ret = panthor_alloc_heap_chunk(pool, heap, true);
+		ret = panthor_alloc_heap_chunk(pool, vm, heap, true, NULL);
 		if (ret)
 			return ret;
 	}
@@ -232,6 +496,8 @@ panthor_heap_destroy_locked(struct panthor_heap_pool *pool, u32 handle)
 	if (!heap)
 		return -EINVAL;
 
+	ida_free(&panthor_heap_ida, heap->id);
+
 	panthor_free_heap_chunks(pool, heap);
 	mutex_destroy(&heap->lock);
 	kfree(heap);
@@ -242,15 +508,25 @@ panthor_heap_destroy_locked(struct panthor_heap_pool *pool, u32 handle)
  * panthor_heap_destroy() - Destroy a heap context
  * @pool: Pool this context belongs to.
  * @handle: Handle returned by panthor_heap_create().
+ *
+ * Return: 0 on success, error on failure.
  */
-int panthor_heap_destroy(struct panthor_heap_pool *pool, u32 handle)
+int panthor_heap_destroy(struct panthor_heap_pool *pool, unsigned long handle)
 {
+	struct panthor_heap *heap;
 	int ret;
 
 	down_write(&pool->lock);
-	ret = panthor_heap_destroy_locked(pool, handle);
+	heap = xa_find(&pool->xa, &handle, handle, HEAP_REGISTERED);
+	if (heap) {
+		trace_panthor_tiler_heap_destroy(pool->ptdev, pool->vm, heap->id);
+		ret = panthor_heap_destroy_locked(pool, handle);
+	} else {
+		ret = -EINVAL;
+	}
 	up_write(&pool->lock);
 
+	free_purged_chunks(pool);
 	return ret;
 }
 
@@ -314,40 +590,55 @@ int panthor_heap_create(struct panthor_heap_pool *pool,
 	heap->max_chunks = max_chunks;
 	heap->target_in_flight = target_in_flight;
 
-	ret = panthor_alloc_heap_chunks(pool, heap, initial_chunk_count);
-	if (ret)
+	ret = ida_alloc(&panthor_heap_ida, GFP_KERNEL);
+	if (ret < 0)
 		goto err_free_heap;
+
+	heap->id = ret;
+
+	trace_panthor_tiler_heap_create(pool->ptdev, vm, heap->id,
+					initial_chunk_count, chunk_size);
+
+	ret = panthor_alloc_heap_chunks(pool, vm, heap, initial_chunk_count);
+	if (ret)
+		goto err_free_heap_id;
 
 	first_chunk = list_first_entry(&heap->chunks,
 				       struct panthor_heap_chunk,
 				       node);
 	*first_chunk_gpu_va = panthor_kernel_bo_gpuva(first_chunk->bo);
 
+	ret = xa_alloc(&pool->xa, &id, heap,
+		       XA_LIMIT(0, MAX_HEAPS_PER_POOL - 1), GFP_KERNEL);
 	down_write(&pool->lock);
-	/* The pool has been destroyed, we can't create a new heap. */
-	if (!pool->vm) {
-		ret = -EINVAL;
-	} else {
-		ret = xa_alloc(&pool->xa, &id, heap,
-			       XA_LIMIT(0, MAX_HEAPS_PER_POOL - 1), GFP_KERNEL);
-		if (!ret) {
+	if (!ret) {
+		/* The pool has been destroyed, we can't create a new heap. */
+		if (!pool->vm) {
+			xa_erase(&pool->xa, id);
+			ret = -EINVAL;
+		} else {
 			void *gpu_ctx = panthor_get_heap_ctx(pool, id);
 
 			memset(gpu_ctx, 0, panthor_heap_ctx_stride(pool->ptdev));
 			*heap_ctx_gpu_va = panthor_kernel_bo_gpuva(pool->gpu_contexts) +
-					   panthor_get_heap_ctx_offset(pool, id);
+						panthor_get_heap_ctx_offset(pool, id);
+			xa_set_mark(&pool->xa, id, HEAP_REGISTERED);
 		}
 	}
 	up_write(&pool->lock);
 
 	if (ret)
-		goto err_free_heap;
+		goto err_free_heap_id;
 
 	panthor_vm_put(vm);
 	return id;
 
+err_free_heap_id:
+	ida_free(&panthor_heap_ida, heap->id);
+
 err_free_heap:
 	panthor_free_heap_chunks(pool, heap);
+	free_purged_chunks(pool);
 	mutex_destroy(&heap->lock);
 	kfree(heap);
 
@@ -365,13 +656,15 @@ err_put_vm:
  * This function is used when a chunk allocated with panthor_heap_grow()
  * couldn't be linked to the heap context through the FW interface because
  * the group requesting the allocation was scheduled out in the meantime.
+ *
+ * Return: 0 on success, error on failure.
  */
 int panthor_heap_return_chunk(struct panthor_heap_pool *pool,
 			      u64 heap_gpu_va,
 			      u64 chunk_gpu_va)
 {
 	u64 offset = heap_gpu_va - panthor_kernel_bo_gpuva(pool->gpu_contexts);
-	u32 heap_id = (u32)offset / panthor_heap_ctx_stride(pool->ptdev);
+	unsigned long heap_id = (unsigned long)offset / panthor_heap_ctx_stride(pool->ptdev);
 	struct panthor_heap_chunk *chunk, *tmp, *removed = NULL;
 	struct panthor_heap *heap;
 	int ret;
@@ -380,7 +673,8 @@ int panthor_heap_return_chunk(struct panthor_heap_pool *pool,
 		return -EINVAL;
 
 	down_read(&pool->lock);
-	heap = xa_load(&pool->xa, heap_id);
+
+	heap = xa_find(&pool->xa, &heap_id, heap_id, HEAP_REGISTERED);
 	if (!heap) {
 		ret = -EINVAL;
 		goto out_unlock;
@@ -388,24 +682,28 @@ int panthor_heap_return_chunk(struct panthor_heap_pool *pool,
 
 	chunk_gpu_va &= GENMASK_ULL(63, 12);
 
-	mutex_lock(&heap->lock);
-	list_for_each_entry_safe(chunk, tmp, &heap->chunks, node) {
-		if (panthor_kernel_bo_gpuva(chunk->bo) == chunk_gpu_va) {
-			removed = chunk;
-			list_del(&chunk->node);
-			heap->chunk_count--;
-			atomic_sub(heap->chunk_size, &pool->size);
-			break;
+	if (pool->ptdev->heap_purge_enabled)
+		ret = free_chunk(pool, heap, chunk_gpu_va, NULL);
+	else {
+		mutex_lock(&heap->lock);
+		list_for_each_entry_safe(chunk, tmp, &heap->chunks, node) {
+			if (panthor_kernel_bo_gpuva(chunk->bo) == chunk_gpu_va) {
+				removed = chunk;
+				list_del(&chunk->node);
+				heap->chunk_count--;
+				atomic_sub(heap->chunk_size, &pool->size);
+				break;
+			}
 		}
-	}
-	mutex_unlock(&heap->lock);
+		mutex_unlock(&heap->lock);
 
-	if (removed) {
-		panthor_kernel_bo_destroy(chunk->bo);
-		kfree(chunk);
-		ret = 0;
-	} else {
-		ret = -EINVAL;
+		if (removed) {
+			panthor_kernel_bo_destroy(removed->bo);
+			kfree(removed);
+			ret = 0;
+		} else {
+			ret = -EINVAL;
+		}
 	}
 
 out_unlock:
@@ -435,29 +733,44 @@ int panthor_heap_grow(struct panthor_heap_pool *pool,
 		      u64 *new_chunk_gpu_va)
 {
 	u64 offset = heap_gpu_va - panthor_kernel_bo_gpuva(pool->gpu_contexts);
-	u32 heap_id = (u32)offset / panthor_heap_ctx_stride(pool->ptdev);
-	struct panthor_heap_chunk *chunk;
+	unsigned long heap_id = (unsigned long)offset / panthor_heap_ctx_stride(pool->ptdev);
+	struct panthor_heap_chunk *new_chunk = NULL;
 	struct panthor_heap *heap;
+	struct panthor_vm *vm = NULL;
 	int ret;
 
 	if (offset > U32_MAX || heap_id >= MAX_HEAPS_PER_POOL)
 		return -EINVAL;
 
 	down_read(&pool->lock);
-	heap = xa_load(&pool->xa, heap_id);
+
+	heap = xa_find(&pool->xa, &heap_id, heap_id, HEAP_REGISTERED);
 	if (!heap) {
 		ret = -EINVAL;
 		goto out_unlock;
 	}
 
-	/* If we reached the target in-flight render passes, or if we
-	 * reached the maximum number of chunks, let the FW figure another way to
-	 * find some memory (wait for render passes to finish, or call the exception
-	 * handler provided by the userspace driver, if any).
-	 */
-	if (renderpasses_in_flight > heap->target_in_flight ||
-	    heap->chunk_count >= heap->max_chunks) {
-		ret = -ENOMEM;
+	if (renderpasses_in_flight > heap->target_in_flight) {
+		/* Reached target number of render passes in flight.
+		 * Wait for some of them to finish.
+		 */
+		ret = -EBUSY;
+		goto out_unlock;
+	}
+
+	if (heap->chunk_count >= heap->max_chunks) {
+		/* Exceeded the target number of render passes so if fragment
+		 * jobs are still in flight, it may free up chunks after
+		 * completion.
+		 */
+		ret = (pending_frag_count > 0) ? -EBUSY : -ENOMEM;
+		goto out_unlock;
+	}
+
+	vm = panthor_vm_get(pool->vm);
+	if (!vm) {
+		drm_err(&pool->ptdev->base, "heap pool VM is gone, cannot grow heap");
+		ret = -EINVAL;
 		goto out_unlock;
 	}
 
@@ -472,19 +785,59 @@ int panthor_heap_grow(struct panthor_heap_pool *pool,
 	 * further jobs in this queue fail immediately instead of having to
 	 * wait for the job timeout.
 	 */
-	ret = panthor_alloc_heap_chunk(pool, heap, false);
-	if (ret)
-		goto out_unlock;
+	if (pool->ptdev->heap_purge_enabled) {
+		u32 chunk_size = heap->chunk_size;
 
-	chunk = list_first_entry(&heap->chunks,
-				 struct panthor_heap_chunk,
-				 node);
-	*new_chunk_gpu_va = (panthor_kernel_bo_gpuva(chunk->bo) & GENMASK_ULL(63, 12)) |
+		up_read(&pool->lock);
+
+		ret = panthor_alloc_heap_chunk(pool, vm, heap, false, &new_chunk);
+		if (ret)
+			goto out_put_vm;
+
+		down_read(&pool->lock);
+		if (!pool->vm) {
+			/* The pool has been destroyed, we can't grow the heap. */
+			ret = -EINVAL;
+			goto out_unlock;
+		}
+
+		heap = xa_find(&pool->xa, &heap_id, heap_id, HEAP_REGISTERED);
+		if (!heap || (chunk_size != heap->chunk_size)) {
+			/* The heap itself has been destroyed. */
+			ret = -EINVAL;
+			goto out_unlock;
+		}
+
+		if (renderpasses_in_flight > heap->target_in_flight ||
+		    heap->chunk_count >= heap->max_chunks) {
+			ret = -ENOMEM;
+			goto out_unlock;
+		}
+	} else {
+		ret = panthor_alloc_heap_chunk(pool, vm, heap, false, &new_chunk);
+		if (ret)
+			goto out_unlock;
+	}
+
+	mutex_lock(&heap->lock);
+	list_add(&new_chunk->node, &heap->chunks);
+	heap->chunk_count++;
+	mutex_unlock(&heap->lock);
+
+	trace_panthor_tiler_heap_grow(pool->ptdev, vm, heap->id,
+					  heap->chunk_count, heap->chunk_size);
+
+	*new_chunk_gpu_va = (panthor_kernel_bo_gpuva(new_chunk->bo) & GENMASK_ULL(63, 12)) |
 			    (heap->chunk_size >> 12);
-	ret = 0;
 
 out_unlock:
 	up_read(&pool->lock);
+out_put_vm:
+	panthor_vm_put(vm);
+	if (ret && new_chunk) {
+		panthor_kernel_bo_destroy(new_chunk->bo);
+		kfree(new_chunk);
+	}
 	return ret;
 }
 
@@ -493,6 +846,8 @@ static void panthor_heap_pool_release(struct kref *refcount)
 	struct panthor_heap_pool *pool =
 		container_of(refcount, struct panthor_heap_pool, refcount);
 
+	if (pool->ptdev->heap_purge_enabled)
+		mutex_destroy(&pool->heap_purge_lock);
 	xa_destroy(&pool->xa);
 	kfree(pool);
 }
@@ -538,6 +893,7 @@ panthor_heap_pool_create(struct panthor_device *ptdev, struct panthor_vm *vm)
 			      panthor_heap_ctx_stride(ptdev),
 			      4096);
 	struct panthor_heap_pool *pool;
+	struct panthor_kernel_bo *kbo = NULL;
 	int ret = 0;
 
 	pool = kzalloc(sizeof(*pool), GFP_KERNEL);
@@ -552,23 +908,28 @@ panthor_heap_pool_create(struct panthor_device *ptdev, struct panthor_vm *vm)
 	init_rwsem(&pool->lock);
 	xa_init_flags(&pool->xa, XA_FLAGS_ALLOC);
 	kref_init(&pool->refcount);
+	if (pool->ptdev->heap_purge_enabled)
+		panthor_heap_pool_purge_init(pool);
 
-	pool->gpu_contexts = panthor_kernel_bo_create(ptdev, vm, bosize,
-						      DRM_PANTHOR_BO_NO_MMAP,
-						      DRM_PANTHOR_VM_BIND_OP_MAP_NOEXEC,
-						      PANTHOR_VM_KERNEL_AUTO_VA,
-						      "Heap pool");
-	if (IS_ERR(pool->gpu_contexts)) {
-		ret = PTR_ERR(pool->gpu_contexts);
+	kbo = panthor_kernel_bo_create(ptdev, vm, bosize,
+				       DRM_PANTHOR_BO_NO_MMAP,
+				       0,
+				       DRM_PANTHOR_VM_BIND_OP_MAP_NOEXEC,
+				       PANTHOR_VM_KERNEL_AUTO_VA,
+				       "tiler_heap_pool");
+	if (IS_ERR(kbo)) {
+		ret = PTR_ERR(kbo);
 		goto err_destroy_pool;
 	}
 
-	ret = panthor_kernel_bo_vmap(pool->gpu_contexts);
-	if (ret)
+	ret = panthor_kernel_bo_vmap(kbo);
+	if (ret) {
+		panthor_kernel_bo_destroy(kbo);
 		goto err_destroy_pool;
+	}
+	atomic_add(kbo->obj->size, &pool->size);
 
-	atomic_add(pool->gpu_contexts->obj->size, &pool->size);
-
+	pool->gpu_contexts = kbo;
 	return pool;
 
 err_destroy_pool:
@@ -600,18 +961,22 @@ void panthor_heap_pool_destroy(struct panthor_heap_pool *pool)
 		return;
 
 	down_write(&pool->lock);
-	xa_for_each(&pool->xa, i, heap)
-		drm_WARN_ON(&pool->ptdev->base, panthor_heap_destroy_locked(pool, i));
 
-	if (!IS_ERR_OR_NULL(pool->gpu_contexts)) {
-		atomic_sub(pool->gpu_contexts->obj->size, &pool->size);
-		panthor_kernel_bo_destroy(pool->gpu_contexts);
-	}
+	xa_for_each_marked(&pool->xa, i, heap, HEAP_REGISTERED)
+		drm_WARN_ON(&pool->ptdev->base, panthor_heap_destroy_locked(pool, i));
 
 	/* Reflects the fact the pool has been destroyed. */
 	pool->vm = NULL;
 	up_write(&pool->lock);
 
+	if (pool->gpu_contexts) {
+		atomic_sub(pool->gpu_contexts->obj->size, &pool->size);
+		panthor_kernel_bo_destroy(pool->gpu_contexts);
+	}
+	if (pool->ptdev->heap_purge_enabled) {
+		free_purged_chunks(pool);
+		cancel_work_sync(&pool->heap_purge_work);
+	}
 	panthor_heap_pool_put(pool);
 }
 

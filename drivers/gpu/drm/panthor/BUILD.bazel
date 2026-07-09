@@ -1,0 +1,344 @@
+# SPDX-License-Identifier: GPL-2.0
+
+# INTEGRATION INSTRUCTIONS
+#
+# 1: The Panthor kernel repository should be placed in the android "repo" folder alongside the target kernel.
+#    For example,
+#        repo
+#          |--- common (target kernel)
+#          |--- panthor (panthor kernel)
+#          |--- other dirs (tools, external, out etc)
+#    Note where the relative path to the Panthor repo is from the root of the target kernel.
+#    In the above example, it would be "../panthor"
+#
+#    For all defined ddk_submodules and ddk_modules in this file, the layout used is shown in the following tree.
+#        repo
+#          |--- common (target kernel)
+#          |--- common-modules
+#          |       |--- panthor_tree (panthor kernel)
+#          |--- other dirs (tools, external, out etc)
+#    In this example, the relative path to the Panthor repo would be "../common-modules/panthor_tree". This can also be seen
+#    as RELATIVE_PATH_TO_PANTHOR_TREE and in other places below.
+#
+# 2: Use the relative path (found above) in the following parts of this file
+#      - Kconfig-patching genrule (patch_kconfig)
+#      - Panthor UAPI header path.
+#      - PANTHOR_TRACE_BASE in all ddk_submodules and ddk_modules.
+#
+# 3: Modify the fragment content (create_panthor_fragment) below, according to the kernel configs desired, if any modifications are needed.
+#
+# 4: Ensure kernel_aarch64 target has the required DRM dependencies for Panthor built in.
+#    This requires the modification of Kconfig.gki to enable the following options
+#    under GKI_HIDDEN_DRM_CONFIGS
+#      - CONFIG_DRM_EXEC=y
+#      - CONFIG_DRM_GPUVM=y
+#      - CONFIG_DRM_SCHED=y
+#      - CONFIG_DRM_GEM_SHMEM_HELPER=y (Already present as of 6.12.38)
+#    Failure to do so will result in modpost errors.
+#
+# 5: Ensure the target kernel has the Panthor symbol list, so that functions used
+#    by Panthor do not get stripped out of the target kernel build.
+#    - The gki/aarch64/symbols/panthor file from the Panthor kernel tree will
+#      need to be present in the same location inside the target kernel tree.
+#    - The corresponding entry for this symbol list must be in aarch64_additional_kmi_symbol_lists
+#      in the target kernel tree BUILD.bazel file.
+#
+# 6: Build ddk_modules based on what is needed, and based on what the config options will allow.
+#      - Panthor itself requires DRM_PANTHOR (if used on non-virtualization-capable GPUs).
+#      - Panthor Governor requires DRM_PANTHOR_GOVERNOR.
+#      - Panthor Arbitration modules require DRM_PANTHOR and DRM_PANTHOR_VIRT
+#
+#    To build Panthor, build //<panthor root>/drivers/gpu/drm/panthor:panthor
+#    To build Panthor Governor, build //<panthor root>/drivers/gpu/drm/panthor-governor
+#    To build Panthor Arbitration modules, build //<panthor root>/drivers/gpu/drm/panthor:panthor-virt
+#    To build all 3, build //<panthor root>/drivers/gpu/drm/panthor-all
+#
+#    Example command: tools/bazel build //common-modules/panthor_tree/drivers/gpu/drm/panthor:panthor
+#
+#    The split into 3 ddk_module built targets is done so that it's possible to gate the relevant module(s) behind their respective config options.
+
+load("//build/kernel/kleaf:kernel.bzl", "ddk_module", "ddk_submodule", "ddk_headers")
+
+# Creates the panthor fragment that will be used as the defconfig.
+genrule(
+    name = "create_panthor_fragment",
+    srcs = [],
+    outs = ["panthor.fragment"],
+    cmd = r"""
+set -e
+
+# Write following content to fragment defined as single OUTS member
+cat <<EOF > $@
+
+# Base Panthor config options.
+CONFIG_DRM_PANTHOR=m
+CONFIG_DRM_PANTHOR_FW_SCHED=y
+
+# Keep this option as n.
+# Building Kunit tests is not supported on Android.
+# It requires kunit.py on Linux.
+CONFIG_DRM_PANTHOR_KUNIT_TEST=n
+
+# Allow building Panthor Virtualisation modules.
+CONFIG_DRM_PANTHOR_VIRT=m
+# Allow building Panthor Governor.
+CONFIG_DRM_PANTHOR_GOVERNOR=m
+
+EOF
+
+"""
+)
+
+# Filegroup to make Panthor sources visible to the top-level BUILD.bazel file to allow for in-tree builds.
+# Can be entirely ignored for out-of-tree module purposes.
+filegroup(
+    name = "panthor_kernel_sources",
+    srcs = glob([
+            "**"
+        ],
+        exclude = [
+            "BUILD.bazel",
+            "**/*.bzl",
+        ],
+    ),
+    visibility = ["//visibility:public"],
+)
+
+# Genrule to patch Kconfig so it can source other Kconfigs
+# from the correct location. When using ddk_module, the
+# existing paths to other Kconfigs will not work as they
+# will be resolved in the target kernel instead of the
+# kernel tree containing Panthor. This step patches these
+# paths and the patched Kconfig is used by ddk_module.
+#
+# RELATIVE_PATH_TO_PANTHOR_TREE should be set accordingly below.
+# The value given is for where the target tree is placed adjacent to the Panthor
+# kernel tree, and it assumes the Panthor kernel tree is named "common".
+#
+# This may become later redundant if "rsource" works as it can allow
+# sourcing relative to the Kconfig itself, not relative to the kernel root.
+genrule(
+    name = "patch_kconfig",
+    srcs = ["Kconfig"],
+    outs = ["patched_kconfig"],
+    cmd = r"""
+set -e
+
+RELATIVE_PATH_TO_PANTHOR_TREE="../common-modules/panthor_tree"
+
+sed "s|\(source \"\)\(drivers\)|\1$${RELATIVE_PATH_TO_PANTHOR_TREE}/\2|" \
+  "$(location Kconfig)" > "$@"
+""",
+)
+
+# Filegroup containing patched Kconfig and other Kconfigs that are
+# sourced by it.
+filegroup(
+    name = "patched_kconfig_filegroup",
+    srcs = [
+        ":patch_kconfig",
+        "Kconfig.debug",
+        "governor/Kconfig.debug",
+        "Kconfig.profile",
+    ],
+)
+
+# Includes headers present in panthor directory as well as
+# imported headers from include/uapi/panthor_drm.h (which
+# MUST be visible and exported in the Panthor tree's
+# top-level BUILD.bazel file. In this code, it's exported
+# as a filegroup named panthor_uapi_includes.
+ddk_headers(
+    name = "panthor_headers",
+    hdrs = glob([
+        "**/*.h",
+    ]) + [
+        # Ensure the top level Bazel workspace path is correct.
+        "//common-modules/panthor_tree:drm_ddk_headers",
+    ],
+    includes = [
+        ".",
+        "am",
+        "include",
+        "include/am",
+        "iommu",
+        "csf",
+        "governor",
+        "governor/tests",
+        "tests",
+        "tests/mocks",
+    ],
+)
+
+# Base driver only
+ddk_module(
+    name = "panthor",
+    # Extra configs to be added to main defconfig.
+    defconfig = ":create_panthor_fragment",
+    # Kconfig filegroup
+    kconfig = ":patched_kconfig_filegroup",
+
+    # Target kernel_build to build against
+    # The kernel target selected here MUST include the DRM
+    # dependencies Panthor needs to work. If these do not
+    # exist, compilation of the ddk_module will fail due to
+    # modpost errors. The GKI symbol list must also
+    # contain these symbols.
+    # Dependencies of note are DRM_SCHED, DRM_GPUVM, DRM_EXEC
+    # See Kconfig for full list of dependencies.
+    kernel_build = "//common:kernel_aarch64",
+
+    srcs = glob(
+        [
+            "*.c",
+            "iommu/*.c",
+        ]
+    ),
+    conditional_srcs = {
+        "CONFIG_DRM_PANTHOR_FW_SCHED": {
+            True: [
+                "am/panthor_fw.c",
+                "am/panthor_sched.c",
+            ],
+            False: [
+                "csf/panthor_fw.c",
+                "csf/panthor_sched.c",
+            ],
+        },
+    },
+
+    # Set PANTHOR_TRACE_BASE as the Panthor driver folder relative to "include/trace" in the
+    # target kernel.
+    copts = [
+        "-DPANTHOR_TRACE_BASE=../../../common-modules/panthor_tree/drivers/gpu/drm/panthor",
+    ],
+    out = "panthor.ko",
+    # Dependent targets
+    deps = [
+        ":panthor_headers",
+        "//common:all_headers_aarch64",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+# Panthor Governor
+ddk_module(
+    name = "panthor-governor",
+    # Extra configs to be added to main defconfig.
+    defconfig = ":create_panthor_fragment",
+    # Kconfig filegroup
+    kconfig = ":patched_kconfig_filegroup",
+    conditional_srcs = {
+        "CONFIG_DRM_PANTHOR_GOVERNOR": {
+            True: glob([
+                "governor/*.c",
+            ]),
+        },
+    },
+    copts = [
+        "-DPANTHOR_TRACE_BASE=../../../common-modules/panthor_tree/drivers/gpu/drm/panthor",
+    ],
+    out = "panthor_governor.ko",
+    # Target kernel_build to build against
+    # The kernel target selected here MUST include the DRM
+    # dependencies Panthor needs to work. If these do not
+    # exist, compilation of the ddk_module will fail due to
+    # modpost errors. The GKI symbol list must also
+    # contain these symbols.
+    # Dependencies of note are DRM_SCHED, DRM_GPUVM, DRM_EXEC
+    # See Kconfig for full list of dependencies.
+    kernel_build = "//common:kernel_aarch64",
+    # Dependent targets
+    deps = [
+        ":panthor_headers",
+        "//common:all_headers_aarch64",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+# The following virtualization modules must only be compiled
+# when the respective config option CONFIG_DRM_PANTHOR_VIRT
+# is enabled as a module in the fragment defined above.
+# Otherwise, no sources will be defined for them.
+
+# -----------------------------------------------------------------------------
+# Arbitration module
+# -----------------------------------------------------------------------------
+
+ddk_submodule(
+    name = "panthor-arbitration",
+    conditional_srcs = {
+        "CONFIG_DRM_PANTHOR_VIRT": {
+            True: glob([
+                "arbitration/*.c",
+            ]),
+        },
+    },
+    hdrs = [ ":panthor_headers" ] + glob(["arbitration/*.h"]),
+    copts = [
+        "-DPANTHOR_TRACE_BASE=../../../common-modules/panthor_tree/drivers/gpu/drm/panthor",
+    ],
+    out = "panthor_arbitration.ko",
+)
+
+# -----------------------------------------------------------------------------
+# GPU system module
+# -----------------------------------------------------------------------------
+
+ddk_submodule(
+    name = "panthor-system",
+    conditional_srcs = {
+        "CONFIG_DRM_PANTHOR_VIRT": {
+            True: glob([
+                "system/*.c",
+            ]),
+        },
+    },
+    hdrs = [ ":panthor_headers" ] + glob(["system/*.h"]),
+    copts = [
+        "-DPANTHOR_TRACE_BASE=../../../common-modules/panthor_tree/drivers/gpu/drm/panthor",
+    ],
+
+    out = "panthor_system.ko",
+)
+
+# ddk_module acting as a wrapper to compile all virtualization modules
+ddk_module(
+    name = "panthor-virt",
+    # Extra configs to be added to main defconfig.
+    defconfig = ":create_panthor_fragment",
+    # Kconfig filegroup
+    kconfig = ":patched_kconfig_filegroup",
+    # Target kernel_build to build against
+    # The kernel target selected here MUST include the DRM
+    # dependencies Panthor needs to work. If these do not
+    # exist, compilation of the ddk_module will fail due to
+    # modpost errors. The GKI symbol list must also
+    # contain these symbols.
+    # Dependencies of note are DRM_SCHED, DRM_GPUVM, DRM_EXEC
+    # See Kconfig for full list of dependencies.
+    kernel_build = "//common:kernel_aarch64",
+    # Dependent targets
+    deps = [
+        ":panthor-arbitration",
+        ":panthor-system",
+        "//common:all_headers_aarch64",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+# Alias to build all Panthor KO files.
+# This builds
+# - Panthor itself (panthor target)
+# - Panthor Governor (panthor-governor target - CONFIG_DRM_PANTHOR_GOVERNOR must be set)
+# - Panthor virtualization modules (panthor-virt target - CONFIG_DRM_PANTHOR_VIRT must be set)
+# If not all 3 are wanted, manually build just the ones needed by referring to their targets.
+filegroup(
+    name = "panthor-all",
+    srcs = [
+        ":panthor",          # main driver .ko
+        ":panthor-governor", # governor .ko (if enabled via config)
+        ":panthor-virt",     # virtualization wrapper (submodules)
+    ],
+    visibility = ["//visibility:public"],
+)

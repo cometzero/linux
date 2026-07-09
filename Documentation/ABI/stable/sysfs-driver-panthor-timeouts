@@ -1,0 +1,81 @@
+What:		/sys/bus/platform/drivers/panthor/.../progress_timeout_kcycles
+Date:		TBD
+KernelVersion:	TBD
+Contact:	Arm Ltd.
+Description:
+		This attribute is used to set the progress timeout value
+		and read the current progress timeout value.
+
+		Progress timeout value is the maximum number of GPU cycles
+		without forward progress to allow to elapse before terminating
+		a GPU command queue group. Value passed should be in units of
+		1024 cycles.
+
+		Max (on silicon): ANR (Application Not Responding) Timeout
+		Default: CONFIG_DRM_PANTHOR_PROGRESS_TIMEOUT_KCYCLES
+
+What:		/sys/bus/platform/drivers/panthor/.../idle_hysteresis_ns
+Date:		TBD
+KernelVersion:	TBD
+Contact:	Arm Ltd.
+Description:
+		This attribute is used to configure the timeout value in
+		nanoseconds for the GPU idle handling. If GPU has been
+		idle for this timeout period, then it is put to sleep
+		for GPUs where sleep feature is supported or is powered
+		down after suspending command stream groups.
+		The new timeout value may not take effect immediately whilst
+		GPU is idle.
+
+		Max (on silicon):
+		Default: CONFIG_DRM_PANTHOR_IDLE_HYSTERESIS_NS
+
+What:		/sys/bus/platform/drivers/panthor-arbitration/module/parameters/request_timeout
+Date:		TBD
+KernelVersion:	TBD
+Contact:	Arm Ltd.
+Description:
+		Configures the time the GPU is granted to an access window (AW)
+		in milliseconds. When this timeout expires, the AW will be
+		requested to suspend and yield the GPU.
+
+		Max (on silicon): ANR (Application Not Responding) Timeout
+		Default: CONFIG_DRM_PANTHOR_ARBITRATION_REQUEST_TIMEOUT_MS
+
+What:		/sys/bus/platform/drivers/panthor-arbitration/module/parameters/yield_timeout
+Date:		TBD
+KernelVersion:	TBD
+Contact:	Arm Ltd.
+Description:
+		Configures the time an access window (AW) has to suspend and
+		yield the GPU in milliseconds. If this timeout expires, the AW
+		will be forcefully closed regardless of the state of the
+		Panthor driver.
+
+		Max (on silicon): ANR (Application Not Responding) Timeout
+		Default: CONFIG_DRM_PANTHOR_ARBITRATION_YIELD_TIMEOUT_MS
+
+What:		/sys/bus/platform/drivers/panthor/.../pwroff_timer_us
+Date:		TBD
+KernelVersion:	TBD
+Contact:	Arm Ltd.
+Description:
+		This attribute configures the global power‑off timer used by
+		the MCU firmware. When Panthor runtime PM is in auto mode,
+		Panthor delegates the Tiler, Shader, and Neural Engine power
+		domains to MCU firmware to manage.
+		A non‑zero pwroff_timer_us value enables the timer for these
+		domains. The timer for a power domain starts when there are no
+		endpoints allocated in that domain, and there are no pending
+		requests to allocate an endpoint. When the timer expires, the
+		corresponding power domain is powered down by the MCU firmware.
+		When Panthor runtime PM is in always‑on mode, these power
+		domains are not controlled by the firmware and are kept
+		permanently powered. Therefore, pwroff_timer_us must be
+		programmed only when Panthor runtime PM is in auto mode and
+		with a non‑zero value. If this attribute is set while runtime
+		PM is not in auto mode, or if it is programmed with a value
+		zero, the driver returns -EINVAL.
+
+		Max: Device specific. Refer to the Panthor Kconfig.profile
+		Default: CONFIG_DRM_PANTHOR_PWROFF_HYSTERESIS_US
