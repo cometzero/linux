@@ -3239,10 +3239,15 @@ static int scmi_telemetry_protocol_init(const struct scmi_protocol_handle *ph)
 {
 	struct device *dev = ph->dev;
 	struct telemetry_info *ti;
+	u32 version;
 	int ret;
 
+	ret = ph->xops->version_get(ph, &version);
+	if (ret)
+		return ret;
+
 	dev_dbg(dev, "Telemetry Version %d.%d\n",
-		PROTOCOL_REV_MAJOR(ph->version), PROTOCOL_REV_MINOR(ph->version));
+		PROTOCOL_REV_MAJOR(version), PROTOCOL_REV_MINOR(version));
 
 	ti = devm_kzalloc(dev, sizeof(*ti), GFP_KERNEL);
 	if (!ti)
@@ -3280,9 +3285,9 @@ static int scmi_telemetry_protocol_init(const struct scmi_protocol_handle *ph)
 		return ret;
 	}
 
-	ti->info.base.version = ph->version;
+	ti->info.base.version = version;
 
-	ret = ph->set_priv(ph, ti);
+	ret = ph->set_priv(ph, ti, version);
 	if (ret)
 		return ret;
 
