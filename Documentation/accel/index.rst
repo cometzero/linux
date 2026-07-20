@@ -9,5 +9,6 @@ Compute Accelerators
 
    introduction
    amdxdna/index
+   npu-v01
    qaic/index
    rocket/index

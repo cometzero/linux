@@ -8222,6 +8222,7 @@ F:	Documentation/accel/
 F:	Documentation/devicetree/bindings/npu/qemu,npu-v0.1.yaml
 F:	drivers/accel/
 F:	include/drm/drm_accel.h
+F:	include/uapi/drm/npu_v01_accel.h
 
 DRM DRIVER FOR ALLWINNER DE2 AND DE3 ENGINE
 M:	Chen-Yu Tsai <wens@kernel.org>

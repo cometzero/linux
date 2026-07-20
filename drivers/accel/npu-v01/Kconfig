@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: GPL-2.0-only
+
+config DRM_ACCEL_NPU_V01
+	tristate "NPU v0.1 functional accelerator"
+	depends on HAS_IOMEM
+	depends on DRM_ACCEL
+	depends on ARM64 || COMPILE_TEST
+	select DRM_EXEC
+	select DRM_GEM_DMA_HELPER
+	help
+	  Enable the DRM accelerator driver for the experimental NPU v0.1
+	  platform device. The device is exposed by the QEMU Arm virt machine
+	  with compatible string "qemu,npu-v0.1". This driver provides coherent
+	  GEM buffers and a minimal package submission interface for functional
+	  virtual-machine testing.
