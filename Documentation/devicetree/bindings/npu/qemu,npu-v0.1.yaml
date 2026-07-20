@@ -1,0 +1,59 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/npu/qemu,npu-v0.1.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: QEMU NPU v0.1 functional accelerator
+
+maintainers:
+  - QEMU Developers <qemu-devel@nongnu.org>
+
+description:
+  A functional neural-processing accelerator exposed by the QEMU Arm virt
+  machine. The device executes NPU v0.1 packages and accesses guest buffers
+  through an IOMMU stream.
+
+properties:
+  compatible:
+    const: qemu,npu-v0.1
+
+  reg:
+    maxItems: 1
+
+  interrupts:
+    minItems: 2
+    maxItems: 2
+
+  interrupt-names:
+    items:
+      - const: completion
+      - const: fault
+
+  iommus:
+    maxItems: 1
+
+  dma-coherent: true
+
+required:
+  - compatible
+  - reg
+  - interrupts
+  - interrupt-names
+  - iommus
+
+additionalProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/interrupt-controller/arm-gic.h>
+
+    npu@b000000 {
+        compatible = "qemu,npu-v0.1";
+        reg = <0xb000000 0x10000>;
+        interrupts = <GIC_SPI 80 IRQ_TYPE_LEVEL_HIGH>,
+                     <GIC_SPI 81 IRQ_TYPE_LEVEL_HIGH>;
+        interrupt-names = "completion", "fault";
+        iommus = <&smmu 0x100>;
+        dma-coherent;
+    };
