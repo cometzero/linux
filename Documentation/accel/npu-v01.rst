@@ -19,18 +19,21 @@ defined in ``include/uapi/drm/npu_v01_accel.h`` and consists of four ioctls:
   Return the uAPI version, device ID, and hardware capability registers.
 
 ``DRM_IOCTL_NPU_V01_BO_CREATE``
-  Allocate a DMA-backed GEM object and return its handle and mmap offset.  A
+  Allocate a shmem-backed GEM object and return its handle and mmap offset.  A
   single object is limited to 64 MiB and all objects on one device are limited
-  to 256 MiB.  Imported dma-buf objects do not count against this local
-  allocation limit and must map to a contiguous device-visible IOVA.
+  to 256 MiB.  Imported dma-buf objects have a separate 256 MiB device-wide
+  limit.  Every submitted object must map to one contiguous device-visible
+  IOVA through the platform DMA IOMMU domain.
 
 ``DRM_IOCTL_NPU_V01_SUBMIT``
-  Submit one package GEM object and an array of binding GEM handles.  The
-  driver constructs the device launch context from the complete binding
-  objects.  A file descriptor can own one submitted job until userspace
-  consumes its result with ``WAIT``.  The device executes one job at a time,
-  but completion releases the hardware slot so a different file descriptor
-  can submit before the first client consumes its result.
+  Submit one package GEM object and an array of binding entries.  Each entry
+  specifies a GEM handle, nonzero size, object-relative offset, and mandatory
+  ``READ`` and/or ``WRITE`` access.  An optional input timeline syncobj point
+  is a job dependency; a required output timeline point is signaled when the
+  job finishes.  The driver snapshots the package before queueing it and
+  constructs context ABI 2.0 descriptors from the requested binding ranges.
+  A file descriptor can own one unconsumed result, while the DRM scheduler
+  queues jobs from different file descriptors onto the single hardware slot.
 
 ``DRM_IOCTL_NPU_V01_WAIT``
   Wait for the calling file descriptor's submitted job and return status,
@@ -42,9 +45,11 @@ defined in ``include/uapi/drm/npu_v01_accel.h`` and consists of four ioctls:
   complete within five seconds and reports ``-ETIMEDOUT`` to its waiter.
 
 All unused flags and padding fields must be zero.  ``SUBMIT`` returns
-``-EBUSY`` when the calling file has an unconsumed job or the hardware is
-executing another client's job.  Closing a file aborts its active job and
-releases all associated GEM references.
+``-EBUSY`` when the calling file has an unconsumed result.  At most 64 jobs may
+be pending device-wide.  Closing a file destroys its scheduler entity and
+releases its result and associated job resources.  File close and device
+removal cancel an unsignaled input timeline dependency before killing the
+entity, so teardown does not wait indefinitely for userspace to signal it.
 
 Package interface
 =================
@@ -129,18 +134,19 @@ Memory and synchronization
 ==========================
 
 The platform device is DMA coherent and all package, context, and binding
-accesses use the IOMMU stream described by the device tree.  The driver keeps
-GEM objects referenced until ``WAIT`` consumes the result or the file closes.
-Userspace must not modify package or input buffers, or access output buffers,
-while its job is executing.
+accesses use the DMA API IOMMU domain described by the device tree.  The driver
+requires each shmem or imported buffer to have one DMA segment.  It keeps GEM
+objects referenced only until scheduler completion; ``WAIT`` retains a small
+status result rather than the job's buffers.  Userspace must still obey the
+declared binding access while the job is pending.
 
 GEM objects support PRIME import and export.  Before programming the device,
-``SUBMIT`` waits for all implicit read and write dependencies on the package
-and binding reservations.  Because the package can direct either reads or
-writes to any binding, the driver conservatively publishes its completion
-fence as a write fence on every object.  Completion, fault, watchdog reset,
-file close, and device removal all signal that fence, with an error where
-appropriate.
+``SUBMIT`` waits for prior writers before copying the immutable package
+snapshot.  Binding dependencies remain asynchronous scheduler dependencies.
+Read-only bindings wait for writers and receive a read fence; writable
+bindings wait for readers and writers and receive a write fence.  Completion,
+fault, watchdog reset, scheduler cancellation, and device removal all signal
+the scheduler and output timeline fences, with an error where appropriate.
 
 Device removal masks interrupts, resets the device, marks the current job
 terminal, and wakes waiters before unregistering the DRM device.  New ioctls

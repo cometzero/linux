@@ -13,7 +13,7 @@ extern "C" {
 #define DRM_NPU_V01_SUBMIT	0x02
 #define DRM_NPU_V01_WAIT	0x03
 
-#define DRM_NPU_V01_UAPI_VERSION	1
+#define DRM_NPU_V01_UAPI_VERSION	2
 #define DRM_NPU_V01_MAX_BINDINGS	256
 #define DRM_NPU_V01_MAX_PACKAGE_BYTES	(1U << 20)
 
@@ -58,6 +58,11 @@ extern "C" {
 #define DRM_NPU_V01_FEATURE_IME_I8	(1U << 1)
 #define DRM_NPU_V01_FEATURE_MASK		(DRM_NPU_V01_FEATURE_DMA | \
 					 DRM_NPU_V01_FEATURE_IME_I8)
+
+#define DRM_NPU_V01_BINDING_READ	(1U << 0)
+#define DRM_NPU_V01_BINDING_WRITE	(1U << 1)
+#define DRM_NPU_V01_BINDING_ACCESS_MASK	(DRM_NPU_V01_BINDING_READ | \
+					 DRM_NPU_V01_BINDING_WRITE)
 
 #define DRM_NPU_V01_OP_END		0
 #define DRM_NPU_V01_OP_DMA_LOAD		1
@@ -172,26 +177,49 @@ struct drm_npu_v01_bo_create {
 };
 
 /**
+ * struct drm_npu_v01_binding - One NPU job buffer binding.
+ * @handle: GEM handle.
+ * @flags: One or more DRM_NPU_V01_BINDING_* access flags.
+ * @offset: Byte offset of the binding within the GEM object.
+ * @size: Nonzero byte size of the binding.
+ */
+struct drm_npu_v01_binding {
+	__u32 handle;
+	__u32 flags;
+	__u64 offset;
+	__u64 size;
+};
+
+/**
  * struct drm_npu_v01_submit - Submit one NPU package.
- * @binding_handles: Userspace pointer to an array of GEM handles.
+ * @bindings: Userspace pointer to an array of &drm_npu_v01_binding.
  * @package_handle: GEM handle containing the NPU package.
  * @package_bytes: Number of valid package bytes.
- * @binding_count: Number of entries at @binding_handles.
+ * @binding_count: Number of entries at @bindings.
  * @hart_mask: Nonzero subset of the available NPU harts.
  * @flags: Must be zero.
  * @pad: Must be zero.
+ * @in_syncobj: Optional timeline syncobj handle to wait on, or zero.
+ * @out_syncobj: Timeline syncobj handle signaled on completion.
+ * @in_point: Timeline point at @in_syncobj, or zero when it is absent.
+ * @out_point: Nonzero timeline point to signal at @out_syncobj.
  *
- * The driver creates the launch context and binding descriptors. Each binding
- * covers the complete GEM object referenced by the corresponding handle.
+ * The driver snapshots the package and creates the context ABI 2.0 launch
+ * context and binding descriptors before queueing the job. Package ABI 1.0 is
+ * independent of the device context ABI.
  */
 struct drm_npu_v01_submit {
-	__u64 binding_handles;
+	__u64 bindings;
 	__u32 package_handle;
 	__u32 package_bytes;
 	__u32 binding_count;
 	__u32 hart_mask;
 	__u32 flags;
 	__u32 pad;
+	__u32 in_syncobj;
+	__u32 out_syncobj;
+	__u64 in_point;
+	__u64 out_point;
 };
 
 /**
