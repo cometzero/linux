@@ -871,7 +871,7 @@ static int scmi_telemetry_config_lookup(struct telemetry_info *ti,
 	msg = t->tx.buf;
 	msg->grp_id = cpu_to_le32(grp_id);
 	flags = grp_id == SCMI_TLM_GRP_INVALID ?
-		TELEMETRY_GET_SELECTOR_ORPHANS : TELEMETRY_GET_SELECTOR_GROUP;
+		TELEMETRY_GET_SELECTOR_ALL : TELEMETRY_GET_SELECTOR_GROUP;
 	msg->flags = cpu_to_le32(flags);
 
 	resp = t->rx.buf;
