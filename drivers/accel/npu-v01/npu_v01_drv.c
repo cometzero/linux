@@ -1110,6 +1110,7 @@ static int npu_v01_probe(struct platform_device *pdev)
 {
 	struct drm_sched_init_args sched_args = {
 		.ops = &npu_v01_sched_ops,
+		.num_rqs = DRM_SCHED_PRIORITY_COUNT,
 		.credit_limit = 1,
 		.timeout = msecs_to_jiffies(NPU_V01_JOB_TIMEOUT_MS),
 		.name = "npu-v01",
