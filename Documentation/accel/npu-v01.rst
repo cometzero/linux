@@ -176,3 +176,22 @@ Device removal rejects new work, cancels queued input dependencies, drains
 active work and wakes waiters before releasing the scheduler.  New ioctls
 fail with ``-ENODEV``.  The runtime model must honor the RESET BUSY contract;
 a permanently wedged device requires a platform-level reset or shutdown.
+
+Optional asynchronous package variant
+======================================
+
+A backend may advertise ``DRM_NPU_V01_CAP0_ASYNC_DMA`` (CAP0 bit 10).
+Only such a backend accepts variant kind 4, ``FUNC_OPS_ASYNC``, with required
+feature bit 2, ``ASYNC_DMA``.  This is a separate variant; kind 1 retains its
+serial semantics and its existing feature mask.  The Linux driver transports
+both packages unchanged, while the backend validates the advertised feature
+and variant.  QEMU's original NPU does not advertise or execute this extension.
+
+In kind 4, ``DMA_LOAD_ASYNC`` (0x100) and ``DMA_STORE_ASYNC`` (0x101) retain the
+legacy ``dst/src0/src1/arg0`` address and size fields.  ``arg1`` selects R0=0 or
+R1=1 for LOAD, or W0=2 for STORE.  ``arg2`` names a completion token 0 through 7.
+``flags`` and ``arg3`` remain zero.  ``WAIT`` (0x102) uses only ``arg0`` as a
+nonzero eight-bit token mask; every other field must be zero.  A token cannot
+be reused before WAIT consumes it.  END drains all outstanding operations.
+Channel serialization and SRAM hazards are enforced by the device, not by
+reinterpreting reserved fields in the legacy variant.

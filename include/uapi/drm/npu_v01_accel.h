@@ -20,6 +20,7 @@ extern "C" {
 #define DRM_NPU_V01_CAP0_HART_COUNT_MASK	0x000000ffU
 #define DRM_NPU_V01_CAP0_RVV256		(1U << 8)
 #define DRM_NPU_V01_CAP0_IME_I8		(1U << 9)
+#define DRM_NPU_V01_CAP0_ASYNC_DMA	(1U << 10)
 
 #define DRM_NPU_V01_CAP1_SPM_MIB_MASK		0x000000ffU
 #define DRM_NPU_V01_CAP1_DMA_CHANNELS_MASK	0x0000ff00U
@@ -54,8 +55,10 @@ extern "C" {
 #define DRM_NPU_V01_VARIANT_FUNC_OPS	1
 #define DRM_NPU_V01_VARIANT_RV32_ELF	2
 #define DRM_NPU_V01_VARIANT_RTL_METADATA	3
+#define DRM_NPU_V01_VARIANT_FUNC_OPS_ASYNC	4
 #define DRM_NPU_V01_FEATURE_DMA		(1U << 0)
 #define DRM_NPU_V01_FEATURE_IME_I8	(1U << 1)
+#define DRM_NPU_V01_FEATURE_ASYNC_DMA	(1U << 2)
 #define DRM_NPU_V01_FEATURE_MASK		(DRM_NPU_V01_FEATURE_DMA | \
 					 DRM_NPU_V01_FEATURE_IME_I8)
 
@@ -68,6 +71,10 @@ extern "C" {
 #define DRM_NPU_V01_OP_DMA_LOAD		1
 #define DRM_NPU_V01_OP_DMA_STORE	2
 #define DRM_NPU_V01_OP_IME_MMA_I8	3
+/* Only valid in FUNC_OPS_ASYNC with CAP0_ASYNC_DMA advertised. */
+#define DRM_NPU_V01_OP_DMA_LOAD_ASYNC	0x100
+#define DRM_NPU_V01_OP_DMA_STORE_ASYNC	0x101
+#define DRM_NPU_V01_OP_WAIT		0x102
 
 /**
  * struct drm_npu_v01_package_header - Header of a serialized NPU package.
