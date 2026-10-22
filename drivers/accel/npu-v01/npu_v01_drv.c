@@ -5,9 +5,11 @@
 #include <linux/dma-fence.h>
 #include <linux/dma-fence-chain.h>
 #include <linux/dma-mapping.h>
+#include <linux/dma-map-ops.h>
 #include <linux/dma-resv.h>
 #include <linux/interrupt.h>
 #include <linux/io.h>
+#include <linux/iopoll.h>
 #include <linux/iommu.h>
 #include <linux/jiffies.h>
 #include <linux/module.h>
@@ -27,6 +29,7 @@
 #include <drm/drm_file.h>
 #include <drm/drm_gem.h>
 #include <drm/drm_gem_shmem_helper.h>
+#include <drm/drm_prime.h>
 #include <drm/drm_syncobj.h>
 #include <drm/gpu_scheduler.h>
 #include <drm/drm_ioctl.h>
@@ -116,6 +119,7 @@ struct npu_v01_job_binding {
 	u64 offset;
 	u64 size;
 	u32 flags;
+	struct sg_table *sgt;
 };
 
 struct npu_v01_job {
@@ -133,6 +137,7 @@ struct npu_v01_job {
 	dma_addr_t metadata_dma;
 	size_t metadata_bytes;
 	struct dma_fence *hw_fence;
+	bool device_owned;
 	bool sched_initialized;
 	bool job_accounted;
 };
@@ -163,10 +168,8 @@ struct npu_v01_gem_object {
 struct npu_v01_device {
 	struct drm_device drm;
 	void __iomem *regs;
-	/* Serializes hardware programming and teardown. */
+	/* Serializes hardware, IRQ completion, and DMA ownership transitions. */
 	struct mutex job_lock;
-	/* Protects the active job and completion data shared with the IRQ. */
-	spinlock_t state_lock;
 	/* Protects hardware fence state, which can outlive its submitting job. */
 	spinlock_t fence_lock;
 	/* Serializes the open file list and entity teardown. */
@@ -340,8 +343,24 @@ static void npu_v01_dependency_cancel(struct dma_fence *fence)
 		dma_fence_put(&dependency->base);
 }
 
+static struct dma_buf *npu_v01_gem_export(struct drm_gem_object *obj, int flags)
+{
+	if (!dev_is_dma_coherent(obj->dev->dev))
+		return ERR_PTR(-EOPNOTSUPP);
+	return drm_gem_prime_export(obj, flags);
+}
+
+static struct drm_gem_object *
+npu_v01_gem_import(struct drm_device *drm, struct dma_buf *dma_buf)
+{
+	if (!dev_is_dma_coherent(drm->dev))
+		return ERR_PTR(-EOPNOTSUPP);
+	return drm_gem_prime_import(drm, dma_buf);
+}
+
 static const struct drm_gem_object_funcs npu_v01_gem_funcs = {
 	.free = npu_v01_gem_free,
+	.export = npu_v01_gem_export,
 	.print_info = drm_gem_shmem_object_print_info,
 	.pin = drm_gem_shmem_object_pin,
 	.unpin = drm_gem_shmem_object_unpin,
@@ -430,11 +449,62 @@ static void npu_v01_job_free(struct npu_v01_job *job)
 	kfree(job);
 }
 
-static void npu_v01_complete_locked(struct npu_v01_job *job,
+static void npu_v01_reset(struct npu_v01_device *npu)
+{
+	u32 status;
+
+	writel(0, npu->regs + NPU_V01_REG_IRQ_MASK);
+	writel(NPU_V01_CONTROL_RESET, npu->regs + NPU_V01_REG_CONTROL);
+	/* Never release DMA mappings while a reset is still draining requests. */
+	while (readl_poll_timeout(npu->regs + NPU_V01_REG_STATUS, status,
+				 !(status & NPU_V01_STATUS_BUSY), 10,
+				 NPU_V01_JOB_TIMEOUT_MS * 1000))
+		dev_err_ratelimited(npu->drm.dev,
+			"reset drain stalled; retaining DMA resources\n");
+	writel(NPU_V01_IRQ_ALL, npu->regs + NPU_V01_REG_IRQ_STATUS);
+}
+
+static void npu_v01_job_sync_cpu(struct npu_v01_job *job)
+{
+	u32 i, j;
+
+	if (!job->device_owned)
+		return;
+	for (i = 0; i < job->binding_count; i++) {
+		if (!job->bindings[i].sgt)
+			continue;
+		for (j = 0; j < i; j++)
+			if (job->bindings[j].obj == job->bindings[i].obj)
+				break;
+		if (j == i)
+			dma_sync_sgtable_for_cpu(job->npu->drm.dev,
+						job->bindings[i].sgt,
+						DMA_BIDIRECTIONAL);
+	}
+}
+
+static void npu_v01_job_sync_device(struct npu_v01_job *job)
+{
+	u32 i, j;
+
+	for (i = 0; i < job->binding_count; i++) {
+		for (j = 0; j < i; j++)
+			if (job->bindings[j].obj == job->bindings[i].obj)
+				break;
+		if (j == i)
+			dma_sync_sgtable_for_device(job->npu->drm.dev,
+						   job->bindings[i].sgt,
+						   DMA_BIDIRECTIONAL);
+	}
+}
+
+static void npu_v01_complete(struct npu_v01_job *job,
 				    int result_error, int fence_error)
 {
 	if (job->result->complete)
 		return;
+	npu_v01_job_sync_cpu(job);
+	job->device_owned = false;
 	job->result->error = result_error;
 	WRITE_ONCE(job->result->complete, true);
 	if (fence_error)
@@ -447,19 +517,20 @@ static irqreturn_t npu_v01_irq(int irq, void *data)
 	struct npu_v01_device *npu = data;
 	struct npu_v01_job *job;
 	struct npu_v01_result *result = NULL;
-	unsigned long flags;
 	u32 pending, status;
 	bool fence_cookie;
 
+	mutex_lock(&npu->job_lock);
 	pending = readl(npu->regs + NPU_V01_REG_IRQ_STATUS) & NPU_V01_IRQ_ALL;
-	if (!pending)
+	if (!pending) {
+		mutex_unlock(&npu->job_lock);
 		return IRQ_NONE;
+	}
 
 	writel(pending, npu->regs + NPU_V01_REG_IRQ_STATUS);
 	status = readl(npu->regs + NPU_V01_REG_STATUS);
 
 	fence_cookie = dma_fence_begin_signalling();
-	spin_lock_irqsave(&npu->state_lock, flags);
 	job = npu->current_job;
 	if (job && !(status & NPU_V01_STATUS_BUSY) &&
 	    (status & (NPU_V01_STATUS_DONE | NPU_V01_STATUS_FAULT))) {
@@ -473,10 +544,10 @@ static irqreturn_t npu_v01_irq(int irq, void *data)
 		result->perf_stalls = npu_v01_readq(npu, NPU_V01_REG_PERF_STALLS_LO);
 		dma_rmb();
 		npu->current_job = NULL;
-		npu_v01_complete_locked(job, 0,
-					status & NPU_V01_STATUS_FAULT ? -EIO : 0);
+		npu_v01_complete(job, 0,
+				 status & NPU_V01_STATUS_FAULT ? -EIO : 0);
 	}
-	spin_unlock_irqrestore(&npu->state_lock, flags);
+	mutex_unlock(&npu->job_lock);
 	dma_fence_end_signalling(fence_cookie);
 	if (result) {
 		wake_up_all(&result->wait);
@@ -491,30 +562,31 @@ static struct dma_fence *npu_v01_sched_run_job(struct drm_sched_job *sched_job)
 	struct npu_v01_job *job = to_npu_v01_job(sched_job);
 	struct npu_v01_device *npu = job->npu;
 	struct npu_v01_result *result = NULL;
-	unsigned long flags;
+	int ret;
 
 	mutex_lock(&npu->job_lock);
-	spin_lock_irqsave(&npu->state_lock, flags);
 	if (READ_ONCE(npu->removing)) {
-		result = npu_v01_result_get(job->result);
-		npu_v01_complete_locked(job, -ENODEV, -ENODEV);
-	} else {
-		npu->current_job = job;
+		ret = -ENODEV;
+		goto fail;
 	}
-	spin_unlock_irqrestore(&npu->state_lock, flags);
-	if (!result) {
-		writel(0, npu->regs + NPU_V01_REG_IRQ_MASK);
-		writel(NPU_V01_CONTROL_RESET, npu->regs + NPU_V01_REG_CONTROL);
-		writel(NPU_V01_IRQ_ALL, npu->regs + NPU_V01_REG_IRQ_STATUS);
-		writel(NPU_V01_CONTROL_ENABLE, npu->regs + NPU_V01_REG_CONTROL);
-		npu_v01_writeq(npu, NPU_V01_REG_KERNEL_IOVA_LO, job->package_dma);
-		writel(job->package_bytes, npu->regs + NPU_V01_REG_KERNEL_BYTES);
-		npu_v01_writeq(npu, NPU_V01_REG_CONTEXT_IOVA_LO, job->metadata_dma);
-		writel(job->hart_mask, npu->regs + NPU_V01_REG_HART_MASK);
-		dma_wmb();
-		writel(NPU_V01_IRQ_ALL, npu->regs + NPU_V01_REG_IRQ_MASK);
-		writel(1, npu->regs + NPU_V01_REG_DOORBELL);
-	}
+	npu_v01_reset(npu);
+	/* The scheduler has resolved all explicit and implicit dependencies. */
+	npu_v01_job_sync_device(job);
+	job->device_owned = true;
+	npu->current_job = job;
+	writel(NPU_V01_CONTROL_ENABLE, npu->regs + NPU_V01_REG_CONTROL);
+	npu_v01_writeq(npu, NPU_V01_REG_KERNEL_IOVA_LO, job->package_dma);
+	writel(job->package_bytes, npu->regs + NPU_V01_REG_KERNEL_BYTES);
+	npu_v01_writeq(npu, NPU_V01_REG_CONTEXT_IOVA_LO, job->metadata_dma);
+	writel(job->hart_mask, npu->regs + NPU_V01_REG_HART_MASK);
+	dma_wmb();
+	writel(NPU_V01_IRQ_ALL, npu->regs + NPU_V01_REG_IRQ_MASK);
+	writel(1, npu->regs + NPU_V01_REG_DOORBELL);
+	goto out;
+fail:
+	result = npu_v01_result_get(job->result);
+	npu_v01_complete(job, ret, ret);
+out:
 	mutex_unlock(&npu->job_lock);
 	if (result) {
 		wake_up_all(&result->wait);
@@ -529,25 +601,18 @@ npu_v01_sched_timedout_job(struct drm_sched_job *sched_job)
 	struct npu_v01_job *job = to_npu_v01_job(sched_job);
 	struct npu_v01_device *npu = job->npu;
 	struct npu_v01_result *result = NULL;
-	unsigned long flags;
 	bool fence_cookie;
 
 	drm_sched_stop(&npu->scheduler, sched_job);
 	fence_cookie = dma_fence_begin_signalling();
 	mutex_lock(&npu->job_lock);
-	spin_lock_irqsave(&npu->state_lock, flags);
 	if (npu->current_job == job) {
 		npu->current_job = NULL;
 		result = npu_v01_result_get(job->result);
 	}
-	spin_unlock_irqrestore(&npu->state_lock, flags);
 	if (result) {
-		writel(0, npu->regs + NPU_V01_REG_IRQ_MASK);
-		writel(NPU_V01_CONTROL_RESET, npu->regs + NPU_V01_REG_CONTROL);
-		writel(NPU_V01_IRQ_ALL, npu->regs + NPU_V01_REG_IRQ_STATUS);
-		spin_lock_irqsave(&npu->state_lock, flags);
-		npu_v01_complete_locked(job, -ETIMEDOUT, -ETIMEDOUT);
-		spin_unlock_irqrestore(&npu->state_lock, flags);
+		npu_v01_reset(npu);
+		npu_v01_complete(job, -ETIMEDOUT, -ETIMEDOUT);
 	}
 	mutex_unlock(&npu->job_lock);
 	dma_fence_end_signalling(fence_cookie);
@@ -573,13 +638,16 @@ static void npu_v01_sched_cancel_job(struct drm_sched_job *sched_job)
 	struct npu_v01_job *job = to_npu_v01_job(sched_job);
 	struct npu_v01_device *npu = job->npu;
 	struct npu_v01_result *result = npu_v01_result_get(job->result);
-	unsigned long flags;
 	bool fence_cookie;
 
 	fence_cookie = dma_fence_begin_signalling();
-	spin_lock_irqsave(&npu->state_lock, flags);
-	npu_v01_complete_locked(job, -ENODEV, -ENODEV);
-	spin_unlock_irqrestore(&npu->state_lock, flags);
+	mutex_lock(&npu->job_lock);
+	if (npu->current_job == job) {
+		npu_v01_reset(npu);
+		npu->current_job = NULL;
+	}
+	npu_v01_complete(job, -ENODEV, -ENODEV);
+	mutex_unlock(&npu->job_lock);
 	dma_fence_end_signalling(fence_cookie);
 	wake_up_all(&result->wait);
 	npu_v01_result_put(result);
@@ -623,6 +691,7 @@ static int npu_v01_ioctl_bo_create(struct drm_device *drm, void *data,
 	struct npu_v01_gem_object *npu_obj;
 	struct drm_gem_shmem_object *shmem;
 	struct drm_gem_object *obj;
+	struct sg_table *sgt;
 	s64 total;
 	int cookie, ret;
 
@@ -650,6 +719,16 @@ static int npu_v01_ioctl_bo_create(struct drm_device *drm, void *data,
 	npu_obj = to_npu_v01_gem_object(obj);
 	npu_obj->local_accounted = true;
 
+	/* Establish the persistent mapping before userspace can dirty these pages. */
+	if (!dev_is_dma_coherent(drm->dev)) {
+		sgt = drm_gem_shmem_get_pages_sgt(shmem);
+		if (IS_ERR(sgt)) {
+			ret = PTR_ERR(sgt);
+			goto out_put_object;
+		}
+		dma_sync_sgtable_for_cpu(drm->dev, sgt, DMA_BIDIRECTIONAL);
+	}
+
 	ret = drm_gem_handle_create(file, obj, &args->handle);
 	if (!ret) {
 		args->size = obj->size;
@@ -672,6 +751,7 @@ static int npu_v01_job_map_binding(struct npu_v01_job_binding *binding)
 		return PTR_ERR(sgt);
 	if (sgt->nents != 1 || sg_dma_len(sgt->sgl) < binding->obj->size)
 		return -ERANGE;
+	binding->sgt = sgt;
 	binding->iova = sg_dma_address(sgt->sgl) + binding->offset;
 	return 0;
 }
@@ -952,7 +1032,6 @@ static int npu_v01_ioctl_wait(struct drm_device *drm, void *data,
 	struct npu_v01_file *npu_file = file->driver_priv;
 	struct drm_npu_v01_wait *args = data;
 	struct npu_v01_result *result;
-	unsigned long flags;
 	signed long timeout, wait_ret;
 	int cookie, ret = 0;
 
@@ -996,7 +1075,7 @@ static int npu_v01_ioctl_wait(struct drm_device *drm, void *data,
 		ret = -EINVAL;
 		goto out_unlock_file;
 	}
-	spin_lock_irqsave(&npu->state_lock, flags);
+	mutex_lock(&npu->job_lock);
 	if (READ_ONCE(npu->removing))
 		ret = -ENODEV;
 	else
@@ -1010,7 +1089,7 @@ static int npu_v01_ioctl_wait(struct drm_device *drm, void *data,
 		args->perf_ime_ops = result->perf_ime_ops;
 		args->perf_stalls = result->perf_stalls;
 	}
-	spin_unlock_irqrestore(&npu->state_lock, flags);
+	mutex_unlock(&npu->job_lock);
 
 	if (ret == -ENODEV)
 		goto out_unlock_file;
@@ -1106,6 +1185,7 @@ static const struct drm_driver npu_v01_drm_driver = {
 	.postclose = npu_v01_postclose,
 	.gem_create_object = npu_v01_gem_create_object,
 	.gem_prime_import_sg_table = npu_v01_gem_prime_import_sg_table,
+	.gem_prime_import = npu_v01_gem_import,
 	.ioctls = npu_v01_ioctls,
 	.num_ioctls = ARRAY_SIZE(npu_v01_ioctls),
 	.fops = &npu_v01_fops,
@@ -1149,7 +1229,6 @@ static int npu_v01_probe(struct platform_device *pdev)
 		return PTR_ERR(npu->regs);
 
 	mutex_init(&npu->job_lock);
-	spin_lock_init(&npu->state_lock);
 	spin_lock_init(&npu->fence_lock);
 	mutex_init(&npu->files_lock);
 	INIT_LIST_HEAD(&npu->files);
@@ -1166,7 +1245,8 @@ static int npu_v01_probe(struct platform_device *pdev)
 	irq = platform_get_irq_byname(pdev, "completion");
 	if (irq < 0)
 		return irq;
-	ret = devm_request_irq(&pdev->dev, irq, npu_v01_irq, 0,
+	ret = devm_request_threaded_irq(&pdev->dev, irq, NULL, npu_v01_irq,
+					IRQF_ONESHOT,
 			       "npu-v01-completion", npu);
 	if (ret)
 		return dev_err_probe(&pdev->dev, ret,
@@ -1175,7 +1255,8 @@ static int npu_v01_probe(struct platform_device *pdev)
 	irq = platform_get_irq_byname(pdev, "fault");
 	if (irq < 0)
 		return irq;
-	ret = devm_request_irq(&pdev->dev, irq, npu_v01_irq, 0,
+	ret = devm_request_threaded_irq(&pdev->dev, irq, NULL, npu_v01_irq,
+					IRQF_ONESHOT,
 			       "npu-v01-fault", npu);
 	if (ret)
 		return dev_err_probe(&pdev->dev, ret,
@@ -1188,7 +1269,7 @@ static int npu_v01_probe(struct platform_device *pdev)
 	ret = drm_sched_init(&npu->scheduler, &sched_args);
 	if (ret)
 		return ret;
-	writel(NPU_V01_CONTROL_RESET, npu->regs + NPU_V01_REG_CONTROL);
+	npu_v01_reset(npu);
 	ret = drm_dev_register(&npu->drm, 0);
 	if (ret) {
 		drm_sched_fini(&npu->scheduler);
@@ -1205,14 +1286,11 @@ static void npu_v01_remove(struct platform_device *pdev)
 	struct npu_v01_file *npu_file;
 	struct npu_v01_job *job;
 	struct npu_v01_result *result = NULL;
-	unsigned long flags;
 	bool fence_cookie;
 
 	/* Serialize the removal transition against run_job() and its MMIO. */
 	mutex_lock(&npu->job_lock);
-	spin_lock_irqsave(&npu->state_lock, flags);
 	WRITE_ONCE(npu->removing, true);
-	spin_unlock_irqrestore(&npu->state_lock, flags);
 	mutex_unlock(&npu->job_lock);
 
 	mutex_lock(&npu->files_lock);
@@ -1235,21 +1313,14 @@ static void npu_v01_remove(struct platform_device *pdev)
 
 	fence_cookie = dma_fence_begin_signalling();
 	mutex_lock(&npu->job_lock);
-	spin_lock_irqsave(&npu->state_lock, flags);
 	job = npu->current_job;
 	npu->current_job = NULL;
 	if (job)
 		result = npu_v01_result_get(job->result);
-	spin_unlock_irqrestore(&npu->state_lock, flags);
-	writel(0, npu->regs + NPU_V01_REG_IRQ_MASK);
-	writel(NPU_V01_CONTROL_RESET, npu->regs + NPU_V01_REG_CONTROL);
-	writel(NPU_V01_IRQ_ALL, npu->regs + NPU_V01_REG_IRQ_STATUS);
+	npu_v01_reset(npu);
 
-	if (job) {
-		spin_lock_irqsave(&npu->state_lock, flags);
-		npu_v01_complete_locked(job, -ENODEV, -ENODEV);
-		spin_unlock_irqrestore(&npu->state_lock, flags);
-	}
+	if (job)
+		npu_v01_complete(job, -ENODEV, -ENODEV);
 	mutex_unlock(&npu->job_lock);
 
 	dma_fence_end_signalling(fence_cookie);

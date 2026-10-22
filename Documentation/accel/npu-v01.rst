@@ -1,12 +1,12 @@
 .. SPDX-License-Identifier: GPL-2.0-only
 
 ============================
-QEMU NPU v0.1 accelerator
+NPU v0.1 virtual accelerator
 ============================
 
 The ``npu-v01`` driver supports the experimental functional accelerator
-exposed by the QEMU Arm ``virt`` machine with compatible string
-``qemu,npu-v0.1``.  It is intended to exercise accelerator software stacks;
+exposed by the QEMU Arm ``virt`` machine and the opt-in gem5 Zena platform
+with compatible string ``qemu,npu-v0.1``.  It is intended to exercise accelerator software stacks;
 it does not represent a physical NPU or provide timing-accurate results.
 
 Userspace interface
@@ -133,14 +133,17 @@ probe unadvertised behavior.
 Memory and synchronization
 ==========================
 
-The platform device is DMA coherent and all package, context, and binding
-accesses use the DMA API IOMMU domain described by the device tree.  The driver
+The QEMU platform device is DMA coherent; the gem5 device is non-coherent.
+All package, context, and binding accesses use the DMA API IOMMU domain
+described by the device tree.  The driver
 requires each shmem or imported buffer to have one DMA segment.  It keeps GEM
 objects referenced only until scheduler completion; ``WAIT`` retains a small
 status result rather than the job's buffers.  Userspace must still obey the
 declared binding access while the job is pending.
 
-GEM objects support PRIME import and export.  Before programming the device,
+Coherent devices support PRIME import and export.  Non-coherent devices reject
+both operations with ``-EOPNOTSUPP``: cross-device DMA-BUF CPU ownership is not
+yet supported.  Before programming the device,
 ``SUBMIT`` waits for prior writers before copying the immutable package
 snapshot.  Binding dependencies remain asynchronous scheduler dependencies.
 Read-only bindings wait for writers and receive a read fence; writable
@@ -148,6 +151,28 @@ bindings wait for readers and writers and receive a write fence.  Completion,
 fault, watchdog reset, scheduler cancellation, and device removal all signal
 the scheduler and output timeline fences, with an error where appropriate.
 
-Device removal masks interrupts, resets the device, marks the current job
-terminal, and wakes waiters before unregistering the DRM device.  New ioctls
-then fail with ``-ENODEV``.
+Non-coherent local BOs are persistently mapped before the handle is exposed
+and immediately synchronized for CPU ownership.  This avoids a first mapping
+cache operation while a queued job is still waiting for its dependencies.
+The scheduler transfers each distinct BO to device ownership with
+``dma_sync_sgtable_for_device(..., DMA_BIDIRECTIONAL)`` after dependencies have
+completed.  Completion transfers all submitted BOs back to CPU ownership
+before signaling either the hardware fence or the user-visible result.
+Whole-object synchronization also covers duplicate binding ranges without
+conflicting direction changes.  Applications must not access submitted BOs
+until completion, including read-only input BOs on a non-coherent platform.
+
+The driver uses threaded completion/fault IRQs serialized with launch and
+reset by a mutex.  RESET is asynchronous: ``STATUS.BUSY`` remains asserted
+until the device has stopped issuing and retired every accepted DMA request
+and SRAM/MAC event.  Probe, launch, watchdog recovery, active cancellation,
+and removal wait for this boundary before launching another job or releasing
+its DMA ownership.  The polling loop sleeps, never holds a spinlock, and
+reports a stalled reset every five seconds.  If hardware never retires its
+requests, teardown deliberately waits and retains DMA resources; returning
+success or freeing a live IOVA would permit DMA into released memory.
+
+Device removal rejects new work, cancels queued input dependencies, drains
+active work and wakes waiters before releasing the scheduler.  New ioctls
+fail with ``-ENODEV``.  The runtime model must honor the RESET BUSY contract;
+a permanently wedged device requires a platform-level reset or shutdown.
