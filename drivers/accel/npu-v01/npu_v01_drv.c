@@ -741,7 +741,6 @@ static int npu_v01_ioctl_submit(struct drm_device *drm, void *data,
 	job->result = npu_v01_result_get(result);
 	job->job_accounted = true;
 	quota_charged = false;
-	job->binding_count = args->binding_count;
 	job->package_bytes = args->package_bytes;
 	job->hart_mask = args->hart_mask;
 	job->hw_fence = kzalloc_obj(*job->hw_fence);
@@ -760,11 +759,12 @@ static int npu_v01_ioctl_submit(struct drm_device *drm, void *data,
 		bindings = NULL;
 		goto out_free;
 	}
-	job->bindings = kcalloc(job->binding_count, sizeof(*job->bindings), GFP_KERNEL);
+	job->bindings = kcalloc(args->binding_count, sizeof(*job->bindings), GFP_KERNEL);
 	if (!job->bindings) {
 		ret = -ENOMEM;
 		goto out_free;
 	}
+	job->binding_count = args->binding_count;
 	job->package = drm_gem_object_lookup(file, args->package_handle);
 	if (!job->package) {
 		ret = -ENOENT;
@@ -917,6 +917,8 @@ static int npu_v01_ioctl_submit(struct drm_device *drm, void *data,
 out_exec:
 	drm_exec_fini(&exec);
 out_free:
+	if (result)
+		npu_v01_dependency_cancel(result->input_fence);
 	if (job && job->sched_initialized) {
 		drm_sched_job_cleanup(&job->sched_job);
 		job->sched_initialized = false;
