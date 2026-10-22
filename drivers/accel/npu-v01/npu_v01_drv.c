@@ -289,7 +289,7 @@ static void npu_v01_dependency_done(struct dma_fence *fence,
 {
 	struct npu_v01_dependency_fence *dependency =
 		container_of(cb, struct npu_v01_dependency_fence, cb);
-	int status = dma_fence_get_status(fence);
+	int status = dma_fence_get_status_locked(fence);
 
 	npu_v01_dependency_signal(dependency, status < 0 ? status : 0);
 	dma_fence_put(&dependency->base);
