@@ -870,8 +870,15 @@ static int npu_v01_ioctl_submit(struct drm_device *drm, void *data,
 				goto out_exec;
 		}
 	}
-	wait_ret = dma_resv_wait_timeout(job->package->resv, DMA_RESV_USAGE_WRITE,
-					 true, MAX_SCHEDULE_TIMEOUT);
+	do {
+		if (READ_ONCE(npu->removing)) {
+			ret = -ENODEV;
+			goto out_exec;
+		}
+		wait_ret = dma_resv_wait_timeout(job->package->resv,
+						DMA_RESV_USAGE_WRITE, true,
+						msecs_to_jiffies(100));
+	} while (!wait_ret);
 	if (wait_ret <= 0) {
 		ret = wait_ret ? wait_ret : -ETIME;
 		goto out_exec;
