@@ -33,7 +33,7 @@
 #include <drm/drm_syncobj.h>
 #include <drm/gpu_scheduler.h>
 #include <drm/drm_ioctl.h>
-#include <drm/drm_utils.h>
+#include <drm/drm_timeout.h>
 #include <drm/npu_v01_accel.h>
 
 #define NPU_V01_REG_DEVICE_ID		0x0000
