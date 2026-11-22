@@ -14,6 +14,13 @@ config REMOTEPROC
 
 if REMOTEPROC
 
+config ARM_SI_RPROC
+	tristate "Arm Safety Island remote processors"
+	depends on ARM64 && OF && MAILBOX
+	help
+	  Attach to Safety Island cores and exchange virtqueue notifications
+	  through their mailbox channels.
+
 config REMOTEPROC_CDEV
 	bool "Remoteproc character device interface"
 	help
