@@ -81,4 +81,22 @@ config RPMSG_VIRTIO
 	select RPMSG_NS
 	select VIRTIO
 
+config RPMSG_VIRTIO_DEFAULT_BUF_SIZE
+	int "Default Virtio RPMsg buffer size"
+	depends on RPMSG_VIRTIO
+	range 17 65535
+	default 512
+	help
+	  Size in bytes, including the RPMsg header, when the remote does
+	  not advertise VIRTIO_RPMSG_F_BUFSZ. Match the remote firmware.
+
+config RPMSG_VIRTIO_MAX_BUFS_PER_VQ
+	int "Maximum number of buffers per Virtio RPMsg queue"
+	depends on RPMSG_VIRTIO
+	range 1 256
+	default 256
+	help
+	  Limit the buffers allocated for each transmit or receive vring
+	  to fit the shared memory available on the platform.
+
 endmenu

@@ -110,27 +110,6 @@ struct virtio_rpmsg_channel {
 	container_of(_rpdev, struct virtio_rpmsg_channel, rpdev)
 
 /*
- * We're allocating buffers of 512 bytes each for communications. The
- * number of buffers will be computed from the number of buffers supported
- * by the vring, up to a maximum of 256 in each direction.
- *
- * Each buffer will have 16 bytes for the msg header and 496 bytes for
- * the payload.
- *
- * This will utilize a maximum total space of 256KB for the buffers.
- *
- * We might also want to add support for user-provided buffers in time.
- * This will allow bigger buffer size flexibility, and can also be used
- * to achieve zero-copy messaging.
- *
- * Note that these numbers are purely a decision of this driver - we
- * can change this without changing anything in the firmware of the remote
- * processor.
- */
-#define MAX_RPMSG_NUM_BUFS	(256)
-#define DEFAULT_RPMSG_BUF_SIZE	(512)
-
-/*
  * Local addresses are dynamically allocated on-demand.
  * We do not dynamically assign addresses from the low 1024 range,
  * in order to reserve that address range for predefined services.
@@ -864,8 +843,8 @@ static int rpmsg_virtio_get_buf_size(struct virtproc_info *vrp)
 			"vdev config: ver=%u, rx sz = 0x%x, tx sz = 0x%x\n",
 			version, vrp->rx_buf_size, vrp->tx_buf_size);
 	} else {
-		vrp->rx_buf_size = DEFAULT_RPMSG_BUF_SIZE;
-		vrp->tx_buf_size = DEFAULT_RPMSG_BUF_SIZE;
+		vrp->rx_buf_size = CONFIG_RPMSG_VIRTIO_DEFAULT_BUF_SIZE;
+		vrp->tx_buf_size = CONFIG_RPMSG_VIRTIO_DEFAULT_BUF_SIZE;
 	}
 
 	return 0;
@@ -905,16 +884,10 @@ static int rpmsg_probe(struct virtio_device *vdev)
 	vrp->rvq = vqs[0];
 	vrp->svq = vqs[1];
 
-	/* we need less buffers if vrings are small */
-	if (virtqueue_get_vring_size(vrp->rvq) < MAX_RPMSG_NUM_BUFS)
-		vrp->num_rx_buf = virtqueue_get_vring_size(vrp->rvq);
-	else
-		vrp->num_rx_buf = MAX_RPMSG_NUM_BUFS;
-
-	if (virtqueue_get_vring_size(vrp->svq) < MAX_RPMSG_NUM_BUFS)
-		vrp->num_tx_buf = virtqueue_get_vring_size(vrp->svq);
-	else
-		vrp->num_tx_buf = MAX_RPMSG_NUM_BUFS;
+	vrp->num_rx_buf = min_t(unsigned int, virtqueue_get_vring_size(vrp->rvq),
+				CONFIG_RPMSG_VIRTIO_MAX_BUFS_PER_VQ);
+	vrp->num_tx_buf = min_t(unsigned int, virtqueue_get_vring_size(vrp->svq),
+				CONFIG_RPMSG_VIRTIO_MAX_BUFS_PER_VQ);
 
 	err = rpmsg_virtio_get_buf_size(vrp);
 	if (err)
