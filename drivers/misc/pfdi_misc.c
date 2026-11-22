@@ -19,6 +19,7 @@
 #include <linux/miscdevice.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
+#include <linux/sched.h>
 #include <linux/slab.h>
 #include <linux/version.h>
 #include <linux/wait.h>
@@ -800,6 +801,9 @@ static int arm_pfdi_device_create(unsigned int cpu)
 		kfree(misc_dev->name);
 		return PTR_ERR(per_cpu(pfdi_worker, cpu));
 	}
+	/* The FIFO caller waits on completion, which cannot boost this worker. */
+	/* Keep heartbeat work above normal tasks and below IRQ threads. */
+	sched_set_fifo_low(per_cpu(pfdi_worker, cpu)->task);
 	pr_debug("Created misc device for cpu: %u\n", cpu);
 
 	return 0;
