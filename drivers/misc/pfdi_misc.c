@@ -830,6 +830,38 @@ static int arm_pfdi_device_destroy(unsigned int cpu)
 	return 0;
 }
 
+static int arm_pfdi_cpu_offline(unsigned int cpu)
+{
+	struct arm_smccc_res res;
+	long count;
+	int ret = -EINVAL;
+
+	/* Initial registration rollback and module removal only release resources. */
+	if (!pfdi_cpuhp_state)
+		return arm_pfdi_device_destroy(cpu);
+	if (WARN_ON_ONCE(raw_smp_processor_id() != cpu))
+		goto report;
+
+	if (per_cpu(pfdi_worker, cpu))
+		kthread_flush_worker(per_cpu(pfdi_worker, cpu));
+	/* ONLINE teardown runs on the target CPU; complete real tests before OFF. */
+	res = arm_pfdi_smc_call(PFDI_PE_TEST_PART_COUNT, 0, 0, 0, 0);
+	count = (long)res.a0;
+	if (count <= 0) {
+		ret = count ? pfdi_to_linux_errno(count) : -EIO;
+		goto report;
+	}
+	res = arm_pfdi_smc_call(PFDI_PE_TEST_RUN, 0, count - 1, 0, 0);
+	ret = pfdi_to_linux_errno((int)res.a0);
+report:
+	/* Teardown also runs during CPU-up rollback, where failure is forbidden. */
+	if (ret)
+		pr_err("PFDI CPU%u offline test failed: %d\n", cpu, ret);
+	else
+		pr_info("PFDI CPU%u offline: real tests completed\n", cpu);
+	return arm_pfdi_device_destroy(cpu);
+}
+
 /* Validate that all PFDI v1.0 features are supported. */
 static int pfdi_validate_features(void)
 {
@@ -871,7 +903,7 @@ static int __init init_arm_pfdi(void)
 	state = cpuhp_setup_state(
 			CPUHP_AP_ONLINE_DYN, "pfdi/cpu:online",
 			arm_pfdi_device_create,
-			arm_pfdi_device_destroy);
+			arm_pfdi_cpu_offline);
 
 	if (state < 0) {
 		pr_err("Failed to register CPU hotplug state\n");
@@ -884,8 +916,11 @@ static int __init init_arm_pfdi(void)
 
 static void __exit exit_arm_pfdi(void)
 {
-	if (pfdi_cpuhp_state)
-		cpuhp_remove_state(pfdi_cpuhp_state);
+	enum cpuhp_state state = pfdi_cpuhp_state;
+
+	pfdi_cpuhp_state = CPUHP_OFFLINE;
+	if (state)
+		cpuhp_remove_state(state);
 }
 
 module_init(init_arm_pfdi);
