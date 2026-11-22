@@ -10,6 +10,7 @@
 
 #include <asm-generic/errno.h>
 #include <linux/arm-smccc.h>
+#include <linux/capability.h>
 #include <linux/completion.h>
 #include <linux/cpu.h>
 #include <linux/device.h>
@@ -91,6 +92,30 @@ struct pfdi_smc_error {
 #define IOCTL_PFDI_PE_TEST_RESULT	_IOR('P', 4, uint64_t)
 #define IOCTL_PFDI_FW_CHECK		_IO('P', 5)
 #define IOCTL_PFDI_FORCE_ERROR		_IOW('P', 6, struct pfdi_smc_error)
+
+/* Private Zena Linux handoff, not an Arm PFDI SMC ABI extension. */
+#define PFDI_SHUTDOWN_CPUS 16
+struct pfdi_shutdown_config {
+	uint64_t cpu_mask;
+	uint32_t interval_ms;
+	uint32_t reserved;
+	struct pfdi_test_range range[PFDI_SHUTDOWN_CPUS];
+};
+#define IOCTL_PFDI_SHUTDOWN	_IOW('P', 7, struct pfdi_shutdown_config)
+
+struct pfdi_shutdown_work {
+	struct kthread_delayed_work work;
+	struct pfdi_test_range range;
+	unsigned int cpu;
+	unsigned long period;
+	bool active;
+};
+static DEFINE_PER_CPU(struct pfdi_shutdown_work, shutdown_work);
+static DEFINE_MUTEX(shutdown_lock);
+static bool shutdown_active;
+static unsigned long shutdown_tests[PFDI_SHUTDOWN_CPUS];
+module_param_array(shutdown_tests, ulong, NULL, 0444);
+MODULE_PARM_DESC(shutdown_tests, "Successful real PFDI tests after shutdown handoff");
 
 #define PFDI_MAJOR_VER_SHIFT (16)
 #define PFDI_MAJOR_VER_MASK (0x7FFF)
@@ -459,6 +484,97 @@ static int pfdi_pe_test_run(unsigned int cpu_id, struct pfd_test_payload *payloa
 	return pfdi_to_linux_errno(ret);
 }
 
+static void pfdi_shutdown_test(struct kthread_work *work)
+{
+	struct pfdi_shutdown_work *ctx = container_of(
+		work, struct pfdi_shutdown_work, work.work);
+	struct arm_smccc_res res;
+
+	if (!READ_ONCE(ctx->active))
+		return;
+	res = arm_pfdi_smc_call(PFDI_PE_TEST_RUN, ctx->range.start,
+			       ctx->range.end, 0, 0);
+	if ((int)res.a0 != PFDI_SUCCESS) {
+		pr_err("PFDI shutdown test CPU%u failed: %ld, test %llu\n",
+		       ctx->cpu, (long)res.a0, (unsigned long long)res.a1);
+		WRITE_ONCE(ctx->active, false);
+		return;
+	}
+	shutdown_tests[ctx->cpu]++;
+	if (READ_ONCE(ctx->active))
+		kthread_queue_delayed_work(per_cpu(pfdi_worker, ctx->cpu),
+				  &ctx->work, ctx->period);
+}
+
+static int pfdi_shutdown_handoff(const struct pfdi_shutdown_config *config)
+{
+	uint64_t online = 0;
+	unsigned int cpu;
+	int ret = 0;
+
+	/* Fixed reference cadence prevents this hook from weakening monitoring. */
+	if (config->reserved || config->interval_ms != 60)
+		return -EINVAL;
+	cpus_read_lock();
+	mutex_lock(&shutdown_lock);
+	if (shutdown_active) {
+		ret = -EALREADY;
+		goto out;
+	}
+	for_each_online_cpu(cpu) {
+		if (cpu >= PFDI_SHUTDOWN_CPUS) {
+			ret = -E2BIG;
+			goto out;
+		}
+		online |= BIT_ULL(cpu);
+	}
+	if (config->cpu_mask != online) {
+		ret = -EINVAL;
+		goto out;
+	}
+	for_each_online_cpu(cpu) {
+		int count = pfdi_get_pe_test_count(cpu);
+
+		if (count <= 0) {
+			ret = count ? count : -EIO;
+			goto out;
+		}
+		/* Preserve the reference profile's complete test range, 0..40. */
+		if (config->range[cpu].start != 0 || config->range[cpu].end != 40 ||
+		    config->range[cpu].end >= count) {
+			ret = -EINVAL;
+			goto out;
+		}
+	}
+	for_each_online_cpu(cpu) {
+		struct pfd_test_payload payload = {.range = config->range[cpu]};
+
+		ret = pfdi_pe_test_run(cpu, &payload);
+		if (ret)
+			goto out;
+	}
+	/* Pin the code until reboot; a successful handoff cannot be unloaded. */
+	if (!try_module_get(THIS_MODULE)) {
+		ret = -ENODEV;
+		goto out;
+	}
+	shutdown_active = true;
+	for_each_online_cpu(cpu) {
+		struct pfdi_shutdown_work *ctx = &per_cpu(shutdown_work, cpu);
+
+		ctx->range = config->range[cpu];
+		ctx->period = msecs_to_jiffies(config->interval_ms);
+		WRITE_ONCE(ctx->active, true);
+		kthread_queue_delayed_work(per_cpu(pfdi_worker, cpu), &ctx->work, 0);
+	}
+	pr_info("PFDI shutdown handoff accepted: CPUs %#llx, actual tests succeeded\n",
+		(unsigned long long)online);
+out:
+	mutex_unlock(&shutdown_lock);
+	cpus_read_unlock();
+	return ret;
+}
+
 static int arm_pfdi_open(struct inode *inode, struct file *file)
 {
 	struct miscdevice *misc_dev = file->private_data;
@@ -509,6 +625,15 @@ static long arm_pfdi_ioctl(struct file *file, unsigned int cmd,
 	cpu = device_data->cpu_id;
 
 	switch (cmd) {
+	case IOCTL_PFDI_SHUTDOWN: {
+		struct pfdi_shutdown_config config;
+
+		if (!capable(CAP_SYS_BOOT))
+			return -EPERM;
+		if (copy_from_user(&config, (void __user *)arg, sizeof(config)))
+			return -EFAULT;
+		return pfdi_shutdown_handoff(&config);
+	}
 	case IOCTL_PFDI_PE_TEST_ID:
 		err = pfdi_pe_get_test_id(cpu, &lib_info);
 		if (err == 0) {
@@ -619,6 +744,14 @@ static int arm_pfdi_device_create(unsigned int cpu)
 	int ret;
 	struct miscdevice *misc_dev = &per_cpu(arm_pfdi_misc_device, cpu);
 	struct pfdi_dev_data *dev_data = &per_cpu(pfdi_device_data, cpu);
+	struct pfdi_shutdown_work *shutdown = &per_cpu(shutdown_work, cpu);
+
+	/* The handoff covers the accepted online set; forbid later hot-add. */
+	if (shutdown_active)
+		return -EBUSY;
+	shutdown->cpu = cpu;
+	shutdown->active = false;
+	kthread_init_delayed_work(&shutdown->work, pfdi_shutdown_test);
 
 	memset(misc_dev, 0, sizeof(*misc_dev));
 	arm_pfdi_device_init(misc_dev, cpu);
@@ -675,6 +808,10 @@ static int arm_pfdi_device_create(unsigned int cpu)
 static int arm_pfdi_device_destroy(unsigned int cpu)
 {
 	struct miscdevice *misc_dev = &per_cpu(arm_pfdi_misc_device, cpu);
+	struct pfdi_shutdown_work *shutdown = &per_cpu(shutdown_work, cpu);
+
+	WRITE_ONCE(shutdown->active, false);
+	kthread_cancel_delayed_work_sync(&shutdown->work);
 
 	if (per_cpu(pfdi_worker, cpu)) {
 		kthread_flush_worker(per_cpu(pfdi_worker, cpu));
