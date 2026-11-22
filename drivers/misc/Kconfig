@@ -584,6 +584,12 @@ config TC9564_PCI
 	  node to be updated dynamically.
 
 source "drivers/misc/c2port/Kconfig"
+config ARM_PFDI
+	tristate "Arm Platform Fault Detection Interface"
+	depends on ARM64 && HOTPLUG_CPU
+	help
+	  Expose the firmware PFDI self-tests through per-CPU devices.
+
 source "drivers/misc/eeprom/Kconfig"
 source "drivers/misc/cb710/Kconfig"
 source "drivers/misc/lis3lv02d/Kconfig"
