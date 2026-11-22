@@ -12,3 +12,10 @@ config ARM_PSCI_CHECKER
 	  The torture tests may interfere with the PSCI checker by turning CPUs
 	  on and off through hotplug, so for now torture tests and PSCI checker
 	  are mutually exclusive.
+
+config ZENA_PSCI_RETENTION
+	tristate "Zena PSCI standby diagnostic"
+	depends on ARM64 && ARM_PSCI_FW && SMP && m
+	help
+	  Load this module to exercise PSCI standby on Zena AP cores and
+	  report timer wakeup and context checks.
