@@ -630,4 +630,10 @@ config NET_FAILOVER
 	  a VM with direct attached VF by failing over to the paravirtual
 	  datapath when the VF is unplugged.
 
+config RPMSG_NET
+	tristate "Ethernet over RPMsg"
+	depends on RPMSG
+	help
+	  Provide an Ethernet interface for RPMsg network endpoints.
+
 endif # NETDEVICES
