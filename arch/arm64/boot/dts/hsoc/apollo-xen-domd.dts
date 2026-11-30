@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/dts-v1/;
+
+/ {
+	#address-cells = <2>;
+	#size-cells = <2>;
+	gic: gic { #address-cells = <0>; #interrupt-cells = <3>; interrupt-controller; };
+
+	passthrough {
+		compatible = "simple-bus";
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+		serial@34010000 {
+			compatible = "snps,dw-apb-uart";
+			reg = <0 0x34010000 0 0x10000>;
+			interrupt-parent = <&gic>;
+			interrupts = <0 333 4>;
+			clock-frequency = <24000000>;
+			reg-io-width = <4>;
+			reg-shift = <2>;
+			xen,path = "/soc/serial@301d0000";
+			xen,reg = <0 0x301d0000 0 0x10000 0 0x34010000>;
+			/* QVP UART3 has no DMA request lines or bus master. */
+			xen,force-assign-without-iommu;
+		};
+	};
+};
