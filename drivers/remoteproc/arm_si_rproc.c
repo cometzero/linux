@@ -513,7 +513,8 @@ static int arm_si_rproc_request_mbox(struct rproc *rproc)
 				  arm_si_rproc_mb_vq_work);
 	}
 
-	ch->wq = alloc_workqueue("arm-si-rproc-wq", WQ_CPU_INTENSIVE, 0);
+	ch->wq = alloc_workqueue("arm-si-rproc-wq",
+				 WQ_CPU_INTENSIVE | WQ_PERCPU, 0);
 	if (!ch->wq) {
 		dev_err(dev, "Cannot create workqueue\n");
 		ret = -ENOMEM;
