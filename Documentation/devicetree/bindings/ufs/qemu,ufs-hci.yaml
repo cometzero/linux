@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/ufs/qemu,ufs-hci.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: QEMU Universal Flash Storage host controller
+
+maintainers:
+  - Linux SCSI Mailing List <linux-scsi@vger.kernel.org>
+
+description:
+  QEMU's platform UFS host controller provides a memory-mapped UFSHCI
+  register range, a single level interrupt and a single-lane link.
+
+allOf:
+  - $ref: ufs-common.yaml
+
+properties:
+  compatible:
+    const: qemu,ufs-hci
+
+  reg:
+    maxItems: 1
+
+  lanes-per-direction:
+    const: 1
+
+  dma-coherent: true
+
+required:
+  - compatible
+  - reg
+  - lanes-per-direction
+
+unevaluatedProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/interrupt-controller/arm-gic.h>
+
+    ufs@9000000 {
+        compatible = "qemu,ufs-hci";
+        reg = <0x09000000 0x2000>;
+        interrupts = <GIC_SPI 284 IRQ_TYPE_LEVEL_HIGH>;
+        lanes-per-direction = <1>;
+    };
