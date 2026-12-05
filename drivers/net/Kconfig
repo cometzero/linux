@@ -491,6 +491,13 @@ config VSOCKMON
 	  mostly intended for developers or support to debug vsock issues. If
 	  unsure, say N.
 
+config RPMSG_NET
+	tristate "Arm Safety Island RPMsg network driver"
+	depends on RPMSG
+	help
+	  Expose the ethsi Ethernet interfaces announced by an Arm Safety
+	  Island using RPMsg as the transport.
+
 config MHI_NET
 	tristate "MHI network driver"
 	depends on MHI_BUS
