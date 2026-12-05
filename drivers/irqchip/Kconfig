@@ -41,6 +41,14 @@ config ARM_GIC_V3
 	select HAVE_ARM_SMCCC_DISCOVERY
 	select IRQ_MSI_IOMMU
 
+config GIC720AE_TEST
+	tristate "Arm GIC-720AE interrupt selftest"
+	depends on ARM_GIC_V3 && SMP && OF && DEBUG_FS && m
+	help
+	  Exercise interrupts on a system with an arm,gic720ae-linux-selftest
+	  device tree node. The selftest runner uses debugfs to target CPUs
+	  with IPIs, timer PPIs and a dedicated SPI.
+
 config ARM_GIC_ITS_PARENT
 	bool
 
