@@ -9,7 +9,7 @@
 
 static int ufs_qemu_init(struct ufs_hba *hba)
 {
-	hba->caps |= UFSHCD_CAP_WB_EN;
+	hba->caps |= UFSHCD_CAP_WB_EN | UFSHCD_CAP_TEMP_NOTIF;
 	return 0;
 }
 
