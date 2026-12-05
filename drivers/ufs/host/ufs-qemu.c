@@ -7,8 +7,21 @@
 #include "ufshcd-pltfrm.h"
 #include "ufs-qemu.h"
 
+static int ufs_qemu_pwr_change(struct ufs_hba *hba,
+			       enum ufs_notify_change_status status,
+			       struct ufs_pa_layer_attr *pwr)
+{
+	if (status == PRE_CHANGE && ufshcd_is_hs_mode(pwr) &&
+	    pwr->gear_tx == UFS_HS_G5)
+		return ufshcd_dme_configure_adapt(hba, pwr->gear_tx,
+						 PA_INITIAL_ADAPT);
+
+	return 0;
+}
+
 static const struct ufs_hba_variant_ops ufs_qemu_vops = {
 	.name = "qemu",
+	.pwr_change_notify = ufs_qemu_pwr_change,
 	.mcq_config_resource = ufs_qemu_mcq_config_resource,
 	.op_runtime_config = ufs_qemu_op_runtime_config,
 };
