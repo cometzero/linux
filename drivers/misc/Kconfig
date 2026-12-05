@@ -50,6 +50,13 @@ config AD525X_DPOT_SPI
 	  To compile this driver as a module, choose M here: the
 	  module will be called ad525x_dpot-spi.
 
+config ARM_PFDI
+	tristate "Arm Platform Fault Detection Interface"
+	depends on ARM64 && HAVE_ARM_SMCCC
+	help
+	  Allow userspace to request firmware fault detection tests through
+	  the per-CPU devices at /dev/cpu/<cpu>/pfdi.
+
 config DUMMY_IRQ
 	tristate "Dummy IRQ handler"
 	help
