@@ -15,6 +15,13 @@ config ARM_FFA_TRANSPORT
 	  This driver provides interface for all the client drivers making
 	  use of the features offered by ARM FF-A.
 
+config ARM_FFA_USER
+	tristate "Arm FF-A userspace debug interface"
+	depends on ARM_FFA_TRANSPORT && DEBUG_FS
+	help
+	  Expose FF-A operations through debugfs for software that tests
+	  secure partitions registered in the uuid_str_list module parameter.
+
 config ARM_FFA_SMCCC
 	bool
 	default ARM_FFA_TRANSPORT
