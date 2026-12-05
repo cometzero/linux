@@ -4,7 +4,6 @@
 set -eu
 
 control=/sys/kernel/debug/gic720ae_test/control
-module=/lib/modules/"$(uname -r)"/extra/gic720ae_test.ko
 cpu_online=/sys/devices/system/cpu/cpu1/online
 
 cleanup()
@@ -16,7 +15,7 @@ cleanup()
 }
 
 mountpoint -q /sys/kernel/debug || mount -t debugfs debugfs /sys/kernel/debug
-insmod "$module" target_cpu=1
+modprobe gic720ae_test target_cpu=1
 trap cleanup EXIT HUP INT TERM
 
 printf 'ipi 1\n' >"$control"
