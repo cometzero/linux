@@ -7,6 +7,12 @@
 #include "ufshcd-pltfrm.h"
 #include "ufs-qemu.h"
 
+static int ufs_qemu_init(struct ufs_hba *hba)
+{
+	hba->caps |= UFSHCD_CAP_WB_EN;
+	return 0;
+}
+
 static int ufs_qemu_pwr_change(struct ufs_hba *hba,
 			       enum ufs_notify_change_status status,
 			       struct ufs_pa_layer_attr *pwr)
@@ -21,6 +27,7 @@ static int ufs_qemu_pwr_change(struct ufs_hba *hba,
 
 static const struct ufs_hba_variant_ops ufs_qemu_vops = {
 	.name = "qemu",
+	.init = ufs_qemu_init,
 	.pwr_change_notify = ufs_qemu_pwr_change,
 	.mcq_config_resource = ufs_qemu_mcq_config_resource,
 	.op_runtime_config = ufs_qemu_op_runtime_config,
