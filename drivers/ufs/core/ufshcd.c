@@ -11685,18 +11685,25 @@ static int __init ufshcd_core_init(void)
 
 	ufshcd_check_header_layout();
 
+	ret = ufs_rpmb_bus_register();
+	if (ret)
+		return ret;
+
 	ufs_debugfs_init();
 
 	ret = scsi_register_driver(&ufs_dev_wlun_template);
-	if (ret)
+	if (ret) {
 		ufs_debugfs_exit();
+		ufs_rpmb_bus_unregister();
+	}
 	return ret;
 }
 
 static void __exit ufshcd_core_exit(void)
 {
-	ufs_debugfs_exit();
 	scsi_unregister_driver(&ufs_dev_wlun_template);
+	ufs_debugfs_exit();
+	ufs_rpmb_bus_unregister();
 }
 
 module_init(ufshcd_core_init);
