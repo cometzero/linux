@@ -194,6 +194,7 @@ int ufs_rpmb_probe(struct ufs_hba *hba)
 		}
 
 		ufs_rpmb->hba = hba;
+		ufs_rpmb->region_id = region;
 		ufs_rpmb->dev.parent = &hba->ufs_rpmb_wlun->sdev_gendev;
 		ufs_rpmb->dev.bus = &ufs_rpmb_bus_type;
 		ufs_rpmb->dev.release = ufs_rpmb_device_release;
@@ -236,7 +237,6 @@ int ufs_rpmb_probe(struct ufs_hba *hba)
 		cid = NULL;
 
 		ufs_rpmb->rdev = rdev;
-		ufs_rpmb->region_id = region;
 
 		list_add_tail(&ufs_rpmb->node, &hba->rpmbs);
 
