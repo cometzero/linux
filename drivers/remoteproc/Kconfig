@@ -23,6 +23,13 @@ config REMOTEPROC_CDEV
 
 	  It's safe to say N if you don't want to use this interface.
 
+config ARM_SI_RPROC
+	tristate "Arm Safety Island remote processor"
+	depends on ARM64 && OF_RESERVED_MEM && MAILBOX
+	help
+	  Attach to a running Arm Safety Island using mailbox doorbells
+	  and shared memory for its virtio devices.
+
 config IMX_REMOTEPROC
 	tristate "i.MX remoteproc support"
 	depends on ARCH_MXC
