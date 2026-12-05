@@ -21,6 +21,8 @@
 #include <linux/acpi.h>
 #include <linux/gpio/consumer.h>
 
+#include "ufs-qemu.h"
+
 #define MAX_SUPP_MAC 64
 
 enum intel_ufs_dsm_func_id {
@@ -501,37 +503,6 @@ static int ufs_intel_op_runtime_config(struct ufs_hba *hba)
 static int ufs_qemu_get_hba_mac(struct ufs_hba *hba)
 {
 	return MAX_SUPP_MAC;
-}
-
-static int ufs_qemu_mcq_config_resource(struct ufs_hba *hba)
-{
-	hba->mcq_base = hba->mmio_base + ufshcd_mcq_queue_cfg_addr(hba);
-
-	return 0;
-}
-
-static int ufs_qemu_op_runtime_config(struct ufs_hba *hba)
-{
-	struct ufshcd_mcq_opr_info_t *opr;
-	int i;
-
-	u32 sqdao = ufsmcq_readl(hba, ufshcd_mcq_cfg_offset(REG_SQDAO, 0));
-	u32 sqisao = ufsmcq_readl(hba, ufshcd_mcq_cfg_offset(REG_SQISAO, 0));
-	u32 cqdao = ufsmcq_readl(hba, ufshcd_mcq_cfg_offset(REG_CQDAO, 0));
-	u32 cqisao = ufsmcq_readl(hba, ufshcd_mcq_cfg_offset(REG_CQISAO, 0));
-
-	hba->mcq_opr[OPR_SQD].offset = sqdao;
-	hba->mcq_opr[OPR_SQIS].offset = sqisao;
-	hba->mcq_opr[OPR_CQD].offset = cqdao;
-	hba->mcq_opr[OPR_CQIS].offset = cqisao;
-
-	for (i = 0; i < OPR_MAX; i++) {
-		opr = &hba->mcq_opr[i];
-		opr->stride = 48;
-		opr->base = hba->mmio_base + opr->offset;
-	}
-
-	return 0;
 }
 
 static struct ufs_hba_variant_ops ufs_qemu_hba_vops = {

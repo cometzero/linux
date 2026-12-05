@@ -5,10 +5,17 @@
 #include <linux/platform_device.h>
 
 #include "ufshcd-pltfrm.h"
+#include "ufs-qemu.h"
+
+static const struct ufs_hba_variant_ops ufs_qemu_vops = {
+	.name = "qemu",
+	.mcq_config_resource = ufs_qemu_mcq_config_resource,
+	.op_runtime_config = ufs_qemu_op_runtime_config,
+};
 
 static int ufs_qemu_probe(struct platform_device *pdev)
 {
-	return ufshcd_pltfrm_init(pdev, NULL);
+	return ufshcd_pltfrm_init(pdev, &ufs_qemu_vops);
 }
 
 static const struct of_device_id ufs_qemu_of_match[] = {
