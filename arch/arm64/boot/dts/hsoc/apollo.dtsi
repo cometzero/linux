@@ -552,6 +552,10 @@
 				reg = <0x13>;
 				#clock-cells = <1>;
 			};
+
+			protocol@1b {
+				reg = <0x1b>;
+			};
 		};
 	};
 
