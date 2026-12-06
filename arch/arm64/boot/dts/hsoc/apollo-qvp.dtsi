@@ -11,6 +11,12 @@
 
 / {
 	reserved-memory {
+		open-dice@80008000 {
+			compatible = "google,open-dice";
+			reg = <0x0 0x80008000 0x0 0x2000>;
+			no-map;
+		};
+
 		ras_buffer: cper@ffa00000 {
 			reg = <0x0 0xffa00000 0x0 0x00100000>;
 			no-map;
