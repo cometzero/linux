@@ -496,7 +496,6 @@ static int arm_si_rproc_request_mbox(struct rproc *rproc)
 		if (IS_ERR(chan)) {
 			ret = PTR_ERR(chan);
 			chan = NULL;
-			ret = PTR_ERR(ch);
 			dev_err(dev, "Cannot get %s mbox, error (%d)\n", name,
 				ret);
 			goto err_mbox_chan;
