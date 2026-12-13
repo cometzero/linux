@@ -95,6 +95,7 @@ struct pfdi_smc_error {
 #define PFDI_MAJOR_VER_SHIFT (16)
 #define PFDI_MAJOR_VER_MASK (0x7FFF)
 #define PFDI_MINOR_VER_MASK (0xFFFF)
+#define PFDI_DEV_NAME_LEN (32)
 #define PFDI_FW_VERSION(major, minor)						\
 	(((uint64_t)((major) & PFDI_MAJOR_VER_MASK) << PFDI_MAJOR_VER_SHIFT) |	\
 	 ((uint64_t)(minor) & PFDI_MINOR_VER_MASK))
@@ -121,6 +122,7 @@ struct pfdi_per_cpu_info {
 	struct pfdi_test_range ongoing_run_range;
 	wait_queue_head_t pfdi_run_wait;
 	unsigned long generation;
+	char device_name[PFDI_DEV_NAME_LEN];
 	bool online;
 };
 
@@ -629,20 +631,10 @@ static const struct file_operations arm_pfdi_fops = {
 	.unlocked_ioctl = arm_pfdi_ioctl,
 };
 
-static char *arm_pfdi_devnode(unsigned int cpu)
-{
-	char *name = kasprintf(GFP_KERNEL, "cpu/%u/pfdi", cpu);
-
-	if (!name)
-		pr_err("kasprintf failed for cpu: %u\n", cpu);
-
-	return name;
-}
-
 static void arm_pfdi_device_init(struct miscdevice *misc_dev, unsigned int cpu)
 {
 	misc_dev->minor = MISC_DYNAMIC_MINOR;
-	misc_dev->name = arm_pfdi_devnode(cpu);
+	misc_dev->name = per_cpu(cpu_info, cpu).device_name;
 	misc_dev->fops = &arm_pfdi_fops;
 	misc_dev->parent = NULL;
 }
@@ -658,12 +650,6 @@ static int arm_pfdi_device_create(unsigned int cpu)
 
 	memset(misc_dev, 0, sizeof(*misc_dev));
 	arm_pfdi_device_init(misc_dev, cpu);
-
-	if (!misc_dev->name) {
-		pr_err("Failed to allocate device name for cpu: %u\n", cpu);
-		ret = -ENOMEM;
-		goto out_unlock;
-	}
 
 	init_waitqueue_head(&cpu_info_ptr->pfdi_run_wait);
 	mutex_init(&cpu_info_ptr->pfdi_mutex);
@@ -698,9 +684,6 @@ out_destroy_worker:
 out_destroy_mutexes:
 	mutex_destroy(&worker_ctx->pfdi_worker_lock);
 	mutex_destroy(&cpu_info_ptr->pfdi_mutex);
-	kfree(misc_dev->name);
-	misc_dev->name = NULL;
-out_unlock:
 	up_write(&cpu_info_ptr->lifecycle_lock);
 	return ret;
 }
@@ -725,8 +708,6 @@ static int arm_pfdi_device_destroy(unsigned int cpu)
 	atomic_set(&cpu_info_ptr->run_inprogress, 0);
 	mutex_destroy(&cpu_info_ptr->pfdi_mutex);
 	mutex_destroy(&per_cpu(pfdi_worker_ctx, cpu).pfdi_worker_lock);
-	kfree(misc_dev->name);
-	misc_dev->name = NULL;
 	up_write(&cpu_info_ptr->lifecycle_lock);
 	pr_debug("Destroyed misc device for cpu: %u\n", cpu);
 
@@ -775,6 +756,9 @@ static int __init init_arm_pfdi(void)
 		init_rwsem(&per_cpu(cpu_info, cpu).lifecycle_lock);
 		atomic_set(&per_cpu(cpu_info, cpu).open_count, 0);
 		per_cpu(cpu_info, cpu).generation = 0;
+		snprintf(per_cpu(cpu_info, cpu).device_name,
+			 sizeof(per_cpu(cpu_info, cpu).device_name),
+			 "cpu/%u/pfdi", cpu);
 		per_cpu(cpu_info, cpu).online = false;
 	}
 
