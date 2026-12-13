@@ -18,6 +18,7 @@
 #include <linux/miscdevice.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
+#include <linux/rwsem.h>
 #include <linux/slab.h>
 #include <linux/wait.h>
 
@@ -116,12 +117,16 @@ struct pfdi_per_cpu_info {
 	atomic_t run_inprogress;
 	atomic_t open_count;
 	struct mutex pfdi_mutex;
+	struct rw_semaphore lifecycle_lock;
 	struct pfdi_test_range ongoing_run_range;
 	wait_queue_head_t pfdi_run_wait;
+	unsigned long generation;
+	bool online;
 };
 
-struct pfdi_dev_data {
+struct pfdi_file_ctx {
 	unsigned int cpu_id;
+	unsigned long generation;
 };
 
 struct pfdi_cpu_worker {
@@ -138,8 +143,6 @@ struct pfdi_cpu_worker {
 static DEFINE_PER_CPU(struct kthread_worker *, pfdi_worker);
 /* Per-CPU miscellaneous device instance */
 static DEFINE_PER_CPU(struct miscdevice, arm_pfdi_misc_device);
-/* Per-CPU driver data: CPU-to-device mapping */
-static DEFINE_PER_CPU(struct pfdi_dev_data, pfdi_device_data);
 /* Per-CPU work queue context: executes SMC calls */
 static DEFINE_PER_CPU(struct pfdi_cpu_worker, pfdi_worker_ctx);
 /* Per-CPU configuration and I/O state information */
@@ -461,32 +464,54 @@ static int pfdi_pe_test_run(unsigned int cpu_id, struct pfd_test_payload *payloa
 static int arm_pfdi_open(struct inode *inode, struct file *file)
 {
 	struct miscdevice *misc_dev = file->private_data;
-	struct pfdi_dev_data *data;
-	unsigned int open_cnt, cpu = smp_processor_id();
+	struct pfdi_per_cpu_info *cpu_info_ptr;
+	struct pfdi_file_ctx *file_ctx;
+	unsigned int open_cnt, current_cpu = smp_processor_id();
+	unsigned int cpu;
 
-	if (!misc_dev || !misc_dev->this_device)
+	if (!misc_dev)
 		return -ENODEV;
 
-	data = dev_get_drvdata(misc_dev->this_device);
-	if (!data) {
-		pr_err("No driver data found for device\n");
-		return -ENODEV;
+	for_each_possible_cpu(cpu) {
+		if (misc_dev == &per_cpu(arm_pfdi_misc_device, cpu))
+			break;
 	}
+	if (cpu >= nr_cpu_ids)
+		return -ENODEV;
 
-	if (data->cpu_id != cpu) {
-		pr_err("Permission denied: CPU %u is not permitted to open %s\n",
-			cpu, misc_dev->name);
+	if (cpu != current_cpu) {
+		pr_err("CPU %u is not permitted to open the CPU %u PFDI device\n",
+			current_cpu, cpu);
 
 		return -EPERM;
 	}
 
-	open_cnt = atomic_inc_return(&per_cpu(cpu_info, cpu).open_count);
+	file_ctx = kmalloc(sizeof(*file_ctx), GFP_KERNEL);
+	if (!file_ctx)
+		return -ENOMEM;
+
+	cpu_info_ptr = per_cpu_ptr(&cpu_info, cpu);
+	down_read(&cpu_info_ptr->lifecycle_lock);
+	if (!cpu_info_ptr->online) {
+		up_read(&cpu_info_ptr->lifecycle_lock);
+		kfree(file_ctx);
+		return -ENXIO;
+	}
+
+	open_cnt = atomic_inc_return(&cpu_info_ptr->open_count);
 	if (open_cnt > pfdi_max_clients) {
-		atomic_dec(&per_cpu(cpu_info, cpu).open_count);
+		atomic_dec(&cpu_info_ptr->open_count);
+		up_read(&cpu_info_ptr->lifecycle_lock);
+		kfree(file_ctx);
 		pr_warn("PFDI: too many openers (%u), rejecting\n", open_cnt);
 
 		return -EMFILE;
 	}
+
+	file_ctx->cpu_id = cpu;
+	file_ctx->generation = cpu_info_ptr->generation;
+	file->private_data = file_ctx;
+	up_read(&cpu_info_ptr->lifecycle_lock);
 
 	return 0;
 }
@@ -498,14 +523,21 @@ static long arm_pfdi_ioctl(struct file *file, unsigned int cmd,
 	uint64_t lib_info, ft_id;
 	struct pfd_test_payload payload;
 	struct pfdi_smc_error force_error;
-	struct miscdevice *misc_dev = file->private_data;
-	struct pfdi_dev_data *device_data = dev_get_drvdata(misc_dev->this_device);
+	struct pfdi_file_ctx *file_ctx = file->private_data;
+	struct pfdi_per_cpu_info *cpu_info_ptr;
 	unsigned int cpu;
 
-	if (!device_data)
+	if (!file_ctx)
 		return -ENODEV;
 
-	cpu = device_data->cpu_id;
+	cpu = file_ctx->cpu_id;
+	cpu_info_ptr = per_cpu_ptr(&cpu_info, cpu);
+	down_read(&cpu_info_ptr->lifecycle_lock);
+	if (!cpu_info_ptr->online ||
+	    file_ctx->generation != cpu_info_ptr->generation) {
+		err = -ENXIO;
+		goto out;
+	}
 
 	switch (cmd) {
 	case IOCTL_PFDI_PE_TEST_ID:
@@ -572,18 +604,20 @@ static long arm_pfdi_ioctl(struct file *file, unsigned int cmd,
 		break;
 	}
 
+out:
+	up_read(&cpu_info_ptr->lifecycle_lock);
 	return err;
 }
 
 static int arm_pfdi_release(struct inode *inode, struct file *file)
 {
-	struct miscdevice *misc_dev = file->private_data;
-	struct pfdi_dev_data *data;
-	unsigned int cpu;
+	struct pfdi_file_ctx *file_ctx = file->private_data;
 
-	data = dev_get_drvdata(misc_dev->this_device);
-	cpu = data ? data->cpu_id : smp_processor_id();
-	atomic_dec(&per_cpu(cpu_info, cpu).open_count);
+	if (file_ctx) {
+		atomic_dec(&per_cpu(cpu_info, file_ctx->cpu_id).open_count);
+		kfree(file_ctx);
+		file->private_data = NULL;
+	}
 
 	return 0;
 }
@@ -617,71 +651,83 @@ static int arm_pfdi_device_create(unsigned int cpu)
 {
 	int ret;
 	struct miscdevice *misc_dev = &per_cpu(arm_pfdi_misc_device, cpu);
-	struct pfdi_dev_data *dev_data = &per_cpu(pfdi_device_data, cpu);
+	struct pfdi_per_cpu_info *cpu_info_ptr = per_cpu_ptr(&cpu_info, cpu);
+	struct pfdi_cpu_worker *worker_ctx = &per_cpu(pfdi_worker_ctx, cpu);
+
+	down_write(&cpu_info_ptr->lifecycle_lock);
 
 	memset(misc_dev, 0, sizeof(*misc_dev));
 	arm_pfdi_device_init(misc_dev, cpu);
 
 	if (!misc_dev->name) {
 		pr_err("Failed to allocate device name for cpu: %u\n", cpu);
-		return -ENOMEM;
+		ret = -ENOMEM;
+		goto out_unlock;
+	}
+
+	init_waitqueue_head(&cpu_info_ptr->pfdi_run_wait);
+	mutex_init(&cpu_info_ptr->pfdi_mutex);
+	mutex_init(&worker_ctx->pfdi_worker_lock);
+	atomic_set(&cpu_info_ptr->run_inprogress, 0);
+	init_completion(&worker_ctx->done);
+
+	per_cpu(pfdi_worker, cpu) =
+		kthread_create_worker_on_cpu(cpu, 0, "pfdi_worker/%u");
+	if (IS_ERR(per_cpu(pfdi_worker, cpu))) {
+		ret = PTR_ERR(per_cpu(pfdi_worker, cpu));
+		per_cpu(pfdi_worker, cpu) = NULL;
+		goto out_destroy_mutexes;
 	}
 
 	ret = misc_register(misc_dev);
 	if (ret) {
 		pr_err("misc_register failed for cpu: %u\n", cpu);
-		kfree(misc_dev->name);
-		return ret;
+		goto out_destroy_worker;
 	}
 
-	if (!misc_dev->this_device) {
-		pr_err("misc_register failed, device not created for cpu: %u\n",
-			cpu);
-		kfree(misc_dev->name);
-		return -ENODEV;
-	}
-
-	dev_data->cpu_id = cpu;
-	dev_set_drvdata(misc_dev->this_device, dev_data);
-
-	init_waitqueue_head(&per_cpu(cpu_info, cpu).pfdi_run_wait);
-	mutex_init(&per_cpu(cpu_info, cpu).pfdi_mutex);
-	mutex_init(&per_cpu(pfdi_worker_ctx, cpu).pfdi_worker_lock);
-	atomic_set(&per_cpu(cpu_info, cpu).run_inprogress, 0);
-	atomic_set(&per_cpu(cpu_info, cpu).open_count, 0);
-	init_completion(&per_cpu(pfdi_worker_ctx, cpu).done);
-
-	per_cpu(pfdi_worker, cpu) =
-		kthread_create_worker_on_cpu(cpu, 0, "pfdi_worker/%u");
-	if (IS_ERR(per_cpu(pfdi_worker, cpu))) {
-		mutex_destroy(&per_cpu(pfdi_worker_ctx, cpu).pfdi_worker_lock);
-		mutex_destroy(&per_cpu(cpu_info, cpu).pfdi_mutex);
-		dev_set_drvdata(misc_dev->this_device, NULL);
-		misc_deregister(misc_dev);
-		kfree(misc_dev->name);
-		return PTR_ERR(per_cpu(pfdi_worker, cpu));
-	}
+	cpu_info_ptr->generation++;
+	cpu_info_ptr->online = true;
+	up_write(&cpu_info_ptr->lifecycle_lock);
 	pr_debug("Created misc device for cpu: %u\n", cpu);
 
 	return 0;
+
+out_destroy_worker:
+	kthread_destroy_worker(per_cpu(pfdi_worker, cpu));
+	per_cpu(pfdi_worker, cpu) = NULL;
+out_destroy_mutexes:
+	mutex_destroy(&worker_ctx->pfdi_worker_lock);
+	mutex_destroy(&cpu_info_ptr->pfdi_mutex);
+	kfree(misc_dev->name);
+	misc_dev->name = NULL;
+out_unlock:
+	up_write(&cpu_info_ptr->lifecycle_lock);
+	return ret;
 }
 
 static int arm_pfdi_device_destroy(unsigned int cpu)
 {
 	struct miscdevice *misc_dev = &per_cpu(arm_pfdi_misc_device, cpu);
+	struct pfdi_per_cpu_info *cpu_info_ptr = per_cpu_ptr(&cpu_info, cpu);
 
+	/* Prevent new opens and wait for any active open callback to finish. */
+	misc_deregister(misc_dev);
+
+	/* Block new operations and wait for every in-flight IOCTL to finish. */
+	down_write(&cpu_info_ptr->lifecycle_lock);
+	cpu_info_ptr->online = false;
 	if (per_cpu(pfdi_worker, cpu)) {
 		kthread_flush_worker(per_cpu(pfdi_worker, cpu));
 		kthread_destroy_worker(per_cpu(pfdi_worker, cpu));
 		per_cpu(pfdi_worker, cpu) = NULL;
 	}
 
-	atomic_set(&per_cpu(cpu_info, cpu).run_inprogress, 0);
-	atomic_set(&per_cpu(cpu_info, cpu).open_count, 0);
-	mutex_destroy(&per_cpu(cpu_info, cpu).pfdi_mutex);
+	atomic_set(&cpu_info_ptr->run_inprogress, 0);
+	mutex_destroy(&cpu_info_ptr->pfdi_mutex);
 	mutex_destroy(&per_cpu(pfdi_worker_ctx, cpu).pfdi_worker_lock);
-	misc_deregister(misc_dev);
 	kfree(misc_dev->name);
+	misc_dev->name = NULL;
+	up_write(&cpu_info_ptr->lifecycle_lock);
 	pr_debug("Destroyed misc device for cpu: %u\n", cpu);
 
 	return 0;
@@ -708,7 +754,7 @@ static int pfdi_validate_features(void)
 
 static int __init init_arm_pfdi(void)
 {
-	int state, ret;
+	int cpu, state, ret;
 	struct arm_smccc_res smc_ret;
 
 	smc_ret = pfdi_smc_version();
@@ -723,6 +769,13 @@ static int __init init_arm_pfdi(void)
 	if (ret < 0) {
 		pr_err("PFDI feature validation failed: %d\n", ret);
 		return ret;
+	}
+
+	for_each_possible_cpu(cpu) {
+		init_rwsem(&per_cpu(cpu_info, cpu).lifecycle_lock);
+		atomic_set(&per_cpu(cpu_info, cpu).open_count, 0);
+		per_cpu(cpu_info, cpu).generation = 0;
+		per_cpu(cpu_info, cpu).online = false;
 	}
 
 	state = cpuhp_setup_state(
