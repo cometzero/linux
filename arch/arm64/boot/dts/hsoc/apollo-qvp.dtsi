@@ -28,6 +28,11 @@
 		};
 	};
 
+	pmu {
+		compatible = "arm,cortex-a720ae-pmu";
+		interrupts = <GIC_PPI 7 IRQ_TYPE_LEVEL_HIGH>;
+	};
+
 	i2s_clk: clock-1536000 {
 		compatible = "fixed-clock";
 		#clock-cells = <0>;
