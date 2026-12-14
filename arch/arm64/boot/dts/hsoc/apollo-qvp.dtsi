@@ -136,6 +136,11 @@
 	};
 };
 
+&{/firmware/scmi} {
+	/* Allow for host scheduling delays between the emulated AP and SI CL0. */
+	arm,max-rx-timeout-ms = <1000>;
+};
+
 &soc {
 	/* TF-A publishes CPER records here and notifies Linux with INTID 89. */
 	ras-ffh@ffa00000 {
