@@ -51,34 +51,13 @@
 			};
 		};
 
-		/* Up to 4 clusters with up to 4 CPU cores in each cluster */
+		/* Zena CSS v2.3 Cfg2 default topology. */
 		cpu-map {
 			cluster0 {
 				core0 { cpu = <&cpu0>; };
 				core1 { cpu = <&cpu1>; };
 				core2 { cpu = <&cpu2>; };
 				core3 { cpu = <&cpu3>; };
-			};
-
-			cluster1 {
-				core0 { cpu = <&cpu4>; };
-				core1 { cpu = <&cpu5>; };
-				core2 { cpu = <&cpu6>; };
-				core3 { cpu = <&cpu7>; };
-			};
-
-			cluster2 {
-				core0 { cpu = <&cpu8>; };
-				core1 { cpu = <&cpu9>; };
-				core2 { cpu = <&cpu10>; };
-				core3 { cpu = <&cpu11>; };
-			};
-
-			cluster3 {
-				core0 { cpu = <&cpu12>; };
-				core1 { cpu = <&cpu13>; };
-				core2 { cpu = <&cpu14>; };
-				core3 { cpu = <&cpu15>; };
 			};
 		};
 
@@ -92,13 +71,13 @@
 			cpu-idle-states = <&cpu_sleep &cluster_sleep>;
 			next-level-cache = <&cl0_l2_0>;
 
+			i-cache-size = <0x10000>;
 			i-cache-line-size = <64>;
 			i-cache-sets = <256>;
-			i-cache-size = <0x10000>;
 
+			d-cache-size = <0x10000>;
 			d-cache-line-size = <64>;
 			d-cache-sets = <256>;
-			d-cache-size = <0x10000>;
 
 			cl0_l2_0: l2-cache {
 				compatible = "cache";
@@ -121,13 +100,13 @@
 			cpu-idle-states = <&cpu_sleep &cluster_sleep>;
 			next-level-cache = <&cl0_l2_1>;
 
+			i-cache-size = <0x10000>;
 			i-cache-line-size = <64>;
 			i-cache-sets = <256>;
-			i-cache-size = <0x10000>;
 
+			d-cache-size = <0x10000>;
 			d-cache-line-size = <64>;
 			d-cache-sets = <256>;
-			d-cache-size = <0x10000>;
 
 			cl0_l2_1: l2-cache {
 				compatible = "cache";
@@ -150,13 +129,13 @@
 			cpu-idle-states = <&cpu_sleep &cluster_sleep>;
 			next-level-cache = <&cl0_l2_2>;
 
+			i-cache-size = <0x10000>;
 			i-cache-line-size = <64>;
 			i-cache-sets = <256>;
-			i-cache-size = <0x10000>;
 
+			d-cache-size = <0x10000>;
 			d-cache-line-size = <64>;
 			d-cache-sets = <256>;
-			d-cache-size = <0x10000>;
 
 			cl0_l2_2: l2-cache {
 				compatible = "cache";
@@ -179,13 +158,13 @@
 			cpu-idle-states = <&cpu_sleep &cluster_sleep>;
 			next-level-cache = <&cl0_l2_3>;
 
+			i-cache-size = <0x10000>;
 			i-cache-line-size = <64>;
 			i-cache-sets = <256>;
-			i-cache-size = <0x10000>;
 
+			d-cache-size = <0x10000>;
 			d-cache-line-size = <64>;
 			d-cache-sets = <256>;
-			d-cache-size = <0x10000>;
 
 			cl0_l2_3: l2-cache {
 				compatible = "cache";
@@ -198,354 +177,6 @@
 			};
 		};
 
-		cpu4: cpu@10000 {
-			compatible = "arm,cortex-a720ae";
-			device_type = "cpu";
-			reg = <0x00 0x10000>;
-			enable-method = "psci";
-
-			clocks = <&scmi_dvfs 1>;
-			cpu-idle-states = <&cpu_sleep &cluster_sleep>;
-			next-level-cache = <&cl1_l2_0>;
-
-			i-cache-line-size = <64>;
-			i-cache-sets = <256>;
-			i-cache-size = <0x10000>;
-
-			d-cache-line-size = <64>;
-			d-cache-sets = <256>;
-			d-cache-size = <0x10000>;
-
-			cl1_l2_0: l2-cache {
-				compatible = "cache";
-				cache-level = <2>;
-				cache-line-size = <64>;
-				cache-sets = <0x400>;	/* 8-way set */
-				cache-size = <0x80000>;	/* 512KB */
-				cache-unified;
-				next-level-cache = <&cl1_l3>;
-			};
-		};
-
-		cpu5: cpu@10100 {
-			compatible = "arm,cortex-a720ae";
-			device_type = "cpu";
-			reg = <0x00 0x10100>;
-			enable-method = "psci";
-
-			clocks = <&scmi_dvfs 1>;
-			cpu-idle-states = <&cpu_sleep &cluster_sleep>;
-			next-level-cache = <&cl1_l2_1>;
-
-			i-cache-line-size = <64>;
-			i-cache-sets = <256>;
-			i-cache-size = <0x10000>;
-
-			d-cache-line-size = <64>;
-			d-cache-sets = <256>;
-			d-cache-size = <0x10000>;
-
-			cl1_l2_1: l2-cache {
-				compatible = "cache";
-				cache-level = <2>;
-				cache-line-size = <64>;
-				cache-sets = <0x400>;	/* 8-way set */
-				cache-size = <0x80000>;	/* 512KB */
-				cache-unified;
-				next-level-cache = <&cl1_l3>;
-			};
-		};
-
-		cpu6: cpu@10200 {
-			compatible = "arm,cortex-a720ae";
-			device_type = "cpu";
-			reg = <0x00 0x10200>;
-			enable-method = "psci";
-
-			clocks = <&scmi_dvfs 1>;
-			cpu-idle-states = <&cpu_sleep &cluster_sleep>;
-			next-level-cache = <&cl1_l2_2>;
-
-			i-cache-line-size = <64>;
-			i-cache-sets = <256>;
-			i-cache-size = <0x10000>;
-
-			d-cache-line-size = <64>;
-			d-cache-sets = <256>;
-			d-cache-size = <0x10000>;
-
-			cl1_l2_2: l2-cache {
-				compatible = "cache";
-				cache-level = <2>;
-				cache-line-size = <64>;
-				cache-sets = <0x400>;	/* 8-way set */
-				cache-size = <0x80000>;	/* 512KB */
-				cache-unified;
-				next-level-cache = <&cl1_l3>;
-			};
-		};
-
-		cpu7: cpu@10300 {
-			compatible = "arm,cortex-a720ae";
-			device_type = "cpu";
-			reg = <0x00 0x10300>;
-			enable-method = "psci";
-
-			clocks = <&scmi_dvfs 1>;
-			cpu-idle-states = <&cpu_sleep &cluster_sleep>;
-			next-level-cache = <&cl1_l2_3>;
-
-			i-cache-line-size = <64>;
-			i-cache-sets = <256>;
-			i-cache-size = <0x10000>;
-
-			d-cache-line-size = <64>;
-			d-cache-sets = <256>;
-			d-cache-size = <0x10000>;
-
-			cl1_l2_3: l2-cache {
-				compatible = "cache";
-				cache-level = <2>;
-				cache-line-size = <64>;
-				cache-sets = <0x400>;	/* 8-way set */
-				cache-size = <0x80000>;	/* 512KB */
-				cache-unified;
-				next-level-cache = <&cl1_l3>;
-			};
-		};
-
-		cpu8: cpu@20000 {
-			compatible = "arm,cortex-a720ae";
-			device_type = "cpu";
-			reg = <0x00 0x20000>;
-			enable-method = "psci";
-
-			clocks = <&scmi_dvfs 2>;
-			cpu-idle-states = <&cpu_sleep &cluster_sleep>;
-			next-level-cache = <&cl2_l2_0>;
-
-			i-cache-line-size = <64>;
-			i-cache-sets = <256>;
-			i-cache-size = <0x10000>;
-
-			d-cache-line-size = <64>;
-			d-cache-sets = <256>;
-			d-cache-size = <0x10000>;
-
-			cl2_l2_0: l2-cache {
-				compatible = "cache";
-				cache-level = <2>;
-				cache-line-size = <64>;
-				cache-sets = <0x400>;	/* 8-way set */
-				cache-size = <0x80000>;	/* 512KB */
-				cache-unified;
-				next-level-cache = <&cl2_l3>;
-			};
-		};
-
-		cpu9: cpu@20100 {
-			compatible = "arm,cortex-a720ae";
-			device_type = "cpu";
-			reg = <0x00 0x20100>;
-			enable-method = "psci";
-
-			clocks = <&scmi_dvfs 2>;
-			cpu-idle-states = <&cpu_sleep &cluster_sleep>;
-			next-level-cache = <&cl2_l2_1>;
-
-			i-cache-line-size = <64>;
-			i-cache-sets = <256>;
-			i-cache-size = <0x10000>;
-
-			d-cache-line-size = <64>;
-			d-cache-sets = <256>;
-			d-cache-size = <0x10000>;
-
-			cl2_l2_1: l2-cache {
-				compatible = "cache";
-				cache-level = <2>;
-				cache-line-size = <64>;
-				cache-sets = <0x400>;	/* 8-way set */
-				cache-size = <0x80000>;	/* 512KB */
-				cache-unified;
-				next-level-cache = <&cl2_l3>;
-			};
-		};
-
-		cpu10: cpu@20200 {
-			compatible = "arm,cortex-a720ae";
-			device_type = "cpu";
-			reg = <0x00 0x20200>;
-			enable-method = "psci";
-
-			clocks = <&scmi_dvfs 2>;
-			cpu-idle-states = <&cpu_sleep &cluster_sleep>;
-			next-level-cache = <&cl2_l2_2>;
-
-			i-cache-line-size = <64>;
-			i-cache-sets = <256>;
-			i-cache-size = <0x10000>;
-
-			d-cache-line-size = <64>;
-			d-cache-sets = <256>;
-			d-cache-size = <0x10000>;
-
-			cl2_l2_2: l2-cache {
-				compatible = "cache";
-				cache-level = <2>;
-				cache-line-size = <64>;
-				cache-sets = <0x400>;	/* 8-way set */
-				cache-size = <0x80000>;	/* 512KB */
-				cache-unified;
-				next-level-cache = <&cl2_l3>;
-			};
-		};
-
-		cpu11: cpu@20300 {
-			compatible = "arm,cortex-a720ae";
-			device_type = "cpu";
-			reg = <0x00 0x20300>;
-			enable-method = "psci";
-
-			clocks = <&scmi_dvfs 2>;
-			cpu-idle-states = <&cpu_sleep &cluster_sleep>;
-			next-level-cache = <&cl2_l2_3>;
-
-			i-cache-line-size = <64>;
-			i-cache-sets = <256>;
-			i-cache-size = <0x10000>;
-
-			d-cache-line-size = <64>;
-			d-cache-sets = <256>;
-			d-cache-size = <0x10000>;
-
-			cl2_l2_3: l2-cache {
-				compatible = "cache";
-				cache-level = <2>;
-				cache-line-size = <64>;
-				cache-sets = <0x400>;	/* 8-way set */
-				cache-size = <0x80000>;	/* 512KB */
-				cache-unified;
-				next-level-cache = <&cl2_l3>;
-			};
-		};
-
-		cpu12: cpu@30000 {
-			compatible = "arm,cortex-a720ae";
-			device_type = "cpu";
-			reg = <0x00 0x30000>;
-			enable-method = "psci";
-
-			clocks = <&scmi_dvfs 3>;
-			cpu-idle-states = <&cpu_sleep &cluster_sleep>;
-			next-level-cache = <&cl3_l2_0>;
-
-			i-cache-line-size = <64>;
-			i-cache-sets = <256>;
-			i-cache-size = <0x10000>;
-
-			d-cache-line-size = <64>;
-			d-cache-sets = <256>;
-			d-cache-size = <0x10000>;
-
-			cl3_l2_0: l2-cache {
-				compatible = "cache";
-				cache-level = <2>;
-				cache-line-size = <64>;
-				cache-sets = <0x400>;	/* 8-way set */
-				cache-size = <0x80000>;	/* 512KB */
-				cache-unified;
-				next-level-cache = <&cl3_l3>;
-			};
-		};
-
-		cpu13: cpu@30100 {
-			compatible = "arm,cortex-a720ae";
-			device_type = "cpu";
-			reg = <0x00 0x30100>;
-			enable-method = "psci";
-
-			clocks = <&scmi_dvfs 3>;
-			cpu-idle-states = <&cpu_sleep &cluster_sleep>;
-			next-level-cache = <&cl3_l2_1>;
-
-			i-cache-line-size = <64>;
-			i-cache-sets = <256>;
-			i-cache-size = <0x10000>;
-
-			d-cache-line-size = <64>;
-			d-cache-sets = <256>;
-			d-cache-size = <0x10000>;
-
-			cl3_l2_1: l2-cache {
-				compatible = "cache";
-				cache-level = <2>;
-				cache-line-size = <64>;
-				cache-sets = <0x400>;	/* 8-way set */
-				cache-size = <0x80000>;	/* 512KB */
-				cache-unified;
-				next-level-cache = <&cl3_l3>;
-			};
-		};
-
-		cpu14: cpu@30200 {
-			compatible = "arm,cortex-a720ae";
-			device_type = "cpu";
-			reg = <0x00 0x30200>;
-			enable-method = "psci";
-
-			clocks = <&scmi_dvfs 3>;
-			cpu-idle-states = <&cpu_sleep &cluster_sleep>;
-			next-level-cache = <&cl3_l2_2>;
-
-			i-cache-line-size = <64>;
-			i-cache-sets = <256>;
-			i-cache-size = <0x10000>;
-
-			d-cache-line-size = <64>;
-			d-cache-sets = <256>;
-			d-cache-size = <0x10000>;
-
-			cl3_l2_2: l2-cache {
-				compatible = "cache";
-				cache-level = <2>;
-				cache-line-size = <64>;
-				cache-sets = <0x400>;	/* 8-way set */
-				cache-size = <0x80000>;	/* 512KB */
-				cache-unified;
-				next-level-cache = <&cl3_l3>;
-			};
-		};
-
-		cpu15: cpu@30300 {
-			compatible = "arm,cortex-a720ae";
-			device_type = "cpu";
-			reg = <0x00 0x30300>;
-			enable-method = "psci";
-
-			clocks = <&scmi_dvfs 3>;
-			cpu-idle-states = <&cpu_sleep &cluster_sleep>;
-			next-level-cache = <&cl3_l2_3>;
-
-			i-cache-line-size = <64>;
-			i-cache-sets = <256>;
-			i-cache-size = <0x10000>;
-
-			d-cache-line-size = <64>;
-			d-cache-sets = <256>;
-			d-cache-size = <0x10000>;
-
-			cl3_l2_3: l2-cache {
-				compatible = "cache";
-				cache-level = <2>;
-				cache-line-size = <64>;
-				cache-sets = <0x400>;	/* 8-way set */
-				cache-size = <0x80000>;	/* 512KB */
-				cache-unified;
-				next-level-cache = <&cl3_l3>;
-			};
-		};
-
 		cl0_l3: l3-cache0 {
 			compatible = "cache";
 			cache-level = <3>;
@@ -553,33 +184,15 @@
 			cache-sets = <0x1000>;		/* 16-way set */
 			cache-size = <0x400000>;	/* 4MB */
 			cache-unified;
-		};
+			#address-cells = <2>;
+			#size-cells = <1>;
+			ranges;
+			next-level-cache = <&SLC>;
 
-		cl1_l3: l3-cache1 {
-			compatible = "cache";
-			cache-level = <3>;
-			cache-line-size = <64>;
-			cache-sets = <0x1000>;		/* 16-way set */
-			cache-size = <0x400000>;	/* 4MB */
-			cache-unified;
-		};
-
-		cl2_l3: l3-cache2 {
-			compatible = "cache";
-			cache-level = <3>;
-			cache-line-size = <64>;
-			cache-sets = <0x1000>;		/* 16-way set */
-			cache-size = <0x400000>;	/* 4MB */
-			cache-unified;
-		};
-
-		cl3_l3: l3-cache3 {
-			compatible = "cache";
-			cache-level = <3>;
-			cache-line-size = <64>;
-			cache-sets = <0x1000>;		/* 16-way set */
-			cache-size = <0x400000>;	/* 4MB */
-			cache-unified;
+			msc@0x41010000 {
+				compatible = "arm,mpam-msc";
+				reg = <0x1 0x41010000 0x10000>;
+			};
 		};
 	};
 
@@ -608,24 +221,6 @@
 		interrupts = <GIC_SPI 184 IRQ_TYPE_EDGE_RISING>;
 	};
 
-	dsu-pmu-1 {
-		compatible = "arm,dsu-pmu";
-		cpus = <&cpu4 &cpu5 &cpu6 &cpu7>;
-		interrupts = <GIC_SPI 185 IRQ_TYPE_EDGE_RISING>;
-	};
-
-	dsu-pmu-2 {
-		compatible = "arm,dsu-pmu";
-		cpus = <&cpu8 &cpu9 &cpu10 &cpu11>;
-		interrupts = <GIC_SPI 186 IRQ_TYPE_EDGE_RISING>;
-	};
-
-	dsu-pmu-3 {
-		compatible = "arm,dsu-pmu";
-		cpus = <&cpu12 &cpu13 &cpu14 &cpu15>;
-		interrupts = <GIC_SPI 187 IRQ_TYPE_EDGE_RISING>;
-	};
-
 	psci {
 		compatible = "arm,psci-1.0", "arm,psci-0.2";
 		method = "smc";
@@ -648,16 +243,12 @@
 		ranges;
 
 		si_remoteproc: si_remoteproc {
-			status = "disabled";
+			status = "okay";
 			compatible = "arm,si-rproc";
-			#address-cells = <2>;
-			#size-cells = <2>;
 			ranges;
 			si_cl1: si-cl1 {
-				status = "disabled";
+				status = "okay";
 				compatible = "arm,si-channel";
-				#address-cells = <1>;
-				#size-cells = <1>;
 				ranges = <0x0 0x0 0x0 0x100000>;
 				memory-region = <&si_cl1_rproc_rsctbl>,
 						<&si_cl1_vdev0vring0>,
@@ -735,7 +326,7 @@
 			      <0x0 0x20c00000 0x0 0x40000>,
 			      <0x0 0x20c40000 0x0 0x40000>;
 
-			its: msi-controller@20840000 {
+			its1: msi-controller@20840000 {
 				compatible = "arm,gic-v3-its";
 				reg = <0x0 0x20840000 0x0 0x40000>;
 				msi-controller;
@@ -777,7 +368,8 @@
 			interrupts = <GIC_SPI 58 IRQ_TYPE_EDGE_RISING>;
 		};
 
-		smmu: iommu@1c0000000 {
+		smmu: iommu@1c0000000
+		{
 			compatible = "arm,smmu-v3";
 			reg = <0x1 0xc0000000 0x0 0x8000000>;
 			dma-coherent;
@@ -786,7 +378,7 @@
 			#iommu-cells = <1>;
 			interrupts = <GIC_SPI 68 IRQ_TYPE_EDGE_RISING>;
 			interrupt-names = "combined";
-			msi-parent = <&its 0x10000>;
+			msi-parent = <&its1 0x10000>;
 			ranges = <0x0 0x0 0x1 0xc0000000 0x0 0x8000000>;
 
 			smmu_tcu_mpam_msc: msc@50000 {
@@ -843,68 +435,53 @@
 			#size-cells = <0x01>;
 
 			/* CMN HNS MPAM NS base registers */
-			msc@102491000 {
+			msc@0x102491000 {
 				compatible = "arm,mpam-msc";
 				reg = <0x1 0x02491000 0x10000>;
 				arm,not-ready-us = <16>;
 			};
 
-			msc@102891000 {
+			msc@0x102891000 {
 				compatible = "arm,mpam-msc";
 				reg = <0x1 0x02891000 0x10000>;
 				arm,not-ready-us = <16>;
 			};
 
-			msc@104491000 {
+			msc@0x104491000 {
 				compatible = "arm,mpam-msc";
 				reg = <0x1 0x04491000 0x10000>;
 				arm,not-ready-us = <16>;
 			};
 
-			msc@104891000 {
+			msc@0x104891000 {
 				compatible = "arm,mpam-msc";
 				reg = <0x1 0x04891000 0x10000>;
 				arm,not-ready-us = <16>;
 			};
 
-			msc@106491000 {
+			msc@0x106491000 {
 				compatible = "arm,mpam-msc";
 				reg = <0x1 0x06491000 0x10000>;
 				arm,not-ready-us = <16>;
 			};
 
-			msc@106891000 {
+			msc@0x106891000 {
 				compatible = "arm,mpam-msc";
 				reg = <0x1 0x06891000 0x10000>;
 				arm,not-ready-us = <16>;
 			};
 
-			msc@108491000 {
+			msc@0x108491000 {
 				compatible = "arm,mpam-msc";
 				reg = <0x1 0x08491000 0x10000>;
 				arm,not-ready-us = <16>;
 			};
 
-			msc@108891000 {
+			msc@0x108891000 {
 				compatible = "arm,mpam-msc";
 				reg = <0x1 0x08891000 0x10000>;
 				arm,not-ready-us = <16>;
 			};
-		};
-
-		smd_gpio: gpio@40750000 {
-			compatible = "arm,pl061", "arm,primecell";
-			reg = <0x0 0x40750000 0x0 0x1000>;
-			interrupts = <GIC_SPI 193 IRQ_TYPE_LEVEL_HIGH>;
-			clocks = <&soc_clk24mhz>;
-			clock-names = "apb_pclk";
-			gpio-controller;
-			#gpio-cells = <2>;
-			interrupt-controller;
-			#interrupt-cells = <2>;
-			gpio-line-names =
-				"smd-gpio0", "smd-gpio1", "smd-gpio2", "smd-gpio3",
-				"smd-gpio4", "smd-gpio5", "smd-gpio6", "smd-gpio7";
 		};
 
 		mbox_db_tx: mailbox@40030000 {
@@ -926,7 +503,7 @@
 		};
 
 		si_cl1_mbox_rproc_tx: mailbox@400c0000 {
-			status = "disabled";
+			status = "okay";
 			compatible = "arm,mhuv3";
 			reg = <0x0 0x400c0000 0x0 0x30000>;
 			interrupt-names = "combined";
@@ -936,7 +513,7 @@
 		};
 
 		si_cl1_mbox_rproc_rx: mailbox@400f0000 {
-			status = "disabled";
+			status = "okay";
 			compatible = "arm,mhuv3";
 			reg = <0x0 0x400f0000 0x0 0x30000>;
 			interrupt-names = "combined";
@@ -1011,28 +588,28 @@
 		};
 
 		si_cl1_rproc_rsctbl: rsctbl@100000 {
-			status = "disabled";
+			status = "okay";
 			compatible = "shared-dma-pool";
 			reg = <0x0 0x00100000 0x0 0x20000>;
 			no-map;
 		};
 
 		si_cl1_vdev0vring0: vdev0vring0@120000 {
-			status = "disabled";
+			status = "okay";
 			compatible = "shared-dma-pool";
 			reg = <0x0 0x00120000 0x0 0x20000>;
 			no-map;
 		};
 
 		si_cl1_vdev0vring1: vdev0vring1@140000 {
-			status = "disabled";
+			status = "okay";
 			compatible = "shared-dma-pool";
 			reg = <0x0 0x00140000 0x0 0x20000>;
 			no-map;
 		};
 
 		si_cl1_vdev0buffer: vdev0buffer@160000 {
-			status = "disabled";
+			status = "okay";
 			compatible = "shared-dma-pool";
 			reg = <0x0 0x00160000 0x0 0x20000>;
 			no-map;

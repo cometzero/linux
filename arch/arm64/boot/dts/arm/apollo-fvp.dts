@@ -9,8 +9,8 @@
 #include "apollo-fvp.dtsi"
 
 / {
-	model = "Apollo FVP";
-	compatible = "arm,apollo-fvp", "arm,zena-css", "arm,vexpress";
+	model = "Zena CSS Fixed Virtual Platform";
+	compatible = "arm,zena-css-fvp", "arm,zena-css", "arm,vexpress";
 
 	chosen {
 		stdout-path = &soc_serial0;
@@ -26,26 +26,6 @@
 };
 
 &soc {
-	pcie4: pcie@10040000000 {
-		compatible = "pci-host-ecam-generic";
-		/* Enable only for PCIe qualification: ECAM reads can raise SError. */
-		status = "disabled";
-		device_type = "pci";
-		#address-cells = <3>;
-		#size-cells = <2>;
-		reg = <0x100 0x40000000 0x0 0x10000000>;
-		bus-range = <0x0 0xff>;
-		linux,pci-domain = <4>;
-		ranges = <0x02000000 0x0 0x60000000
-			  0x0 0x60000000 0x0 0x20000000>,
-			 <0x43000000 0x101 0x60000000
-			  0x101 0x60000000 0x0 0x20000000>;
-		msi-map = <0x0 &its 0x0 0x10000>;
-		iommu-map = <0x0 &smmu 0x0 0x10000>;
-		dma-coherent;
-		ats-supported;
-	};
-
 	virtio@30060000 {
 		compatible = "virtio,mmio";
 		reg = <0x0 0x30060000 0x0 0x10000>;
@@ -95,36 +75,4 @@
 	scmi_telemetry: protocol@1b {
 		reg = <0x1b>;
 	};
-};
-
-&si_cl1 {
-	status = "okay";
-};
-
-&si_remoteproc {
-	status = "okay";
-};
-
-&si_cl1_rproc_rsctbl {
-	status = "okay";
-};
-
-&si_cl1_vdev0vring0 {
-	status = "okay";
-};
-
-&si_cl1_vdev0vring1 {
-	status = "okay";
-};
-
-&si_cl1_vdev0buffer {
-	status = "okay";
-};
-
-&si_cl1_mbox_rproc_tx {
-	status = "okay";
-};
-
-&si_cl1_mbox_rproc_rx {
-	status = "okay";
 };
