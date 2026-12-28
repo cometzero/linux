@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: GPL-2.0
+/* Apollo QVP with the Cfg4 firmware-driven Panthor access window. */
+
+#include "apollo-qvp.dts"
+#include "apollo-qvp-am.dtsi"
+
+/ {
+	aw0: gpu@650900000 {
+		compatible = "arm,mali-gen5-am";
+		reg = <0x6 0x50900000 0x0 0x480000>;
+		interrupts = <GIC_SPI 559 IRQ_TYPE_LEVEL_HIGH>;
+		interrupt-names = "IRQAW";
+		clocks = <&gpu_clk>;
+
+		deps {
+			suppliers {
+				supplier@0 {
+					remote = <&gpu_arbitration0>;
+				};
+			};
+		};
+	};
+};
