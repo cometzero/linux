@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: GPL-2.0
+/* Four-core QVP with TMEx AM and a model-specific compute queue. */
+
+#include "apollo-qvp.dts"
+#include "apollo-qvp-am.dtsi"
+
+/ {
+	reserved-memory {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		tmex-dma@890000000 {
+			reg = <0x8 0x90000000 0x0 0x20000>;
+			no-map;
+		};
+	};
+
+	/* AW0 subset, not compatible with the firmware-driven Panthor GPU. */
+	compute@650900000 {
+		compatible = "qbox,tmex-csf";
+		reg = <0x6 0x50900000 0x0 0x20000>,
+		      <0x8 0x90000000 0x0 0x20000>;
+		reg-names = "aw0", "dma";
+		interrupts = <GIC_SPI 559 IRQ_TYPE_LEVEL_HIGH>;
+		linux,uio-name = "tmex-csf";
+	};
+};

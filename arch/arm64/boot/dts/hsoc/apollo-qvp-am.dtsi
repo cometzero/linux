@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: GPL-2.0
+
+/ {
+	gpu_clk: gpu-clk {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <2000000000>;
+		clock-output-names = "clk_mali";
+	};
+
+	gpu_system: panthor-system@650800000 {
+		compatible = "arm,mali-gen5-am-system";
+		reg = <0x6 0x50800000 0x0 0x10000>,
+		      <0x6 0x50810000 0x0 0x10000>;
+		reg-names = "system", "assign";
+		interrupts = <GIC_SPI 546 IRQ_TYPE_LEVEL_HIGH>;
+		interrupt-names = "system";
+		clocks = <&gpu_clk>;
+		clock-names = "gpu";
+	};
+
+	gpu_arbitration0: panthor-arbitration@650840000 {
+		compatible = "arm,mali-gen5-am-arbitration";
+		reg = <0x6 0x50840000 0x0 0x10000>,
+		      <0x6 0x50850000 0x0 0x10000>,
+		      <0x6 0x50860000 0x0 0x10000>,
+		      <0x6 0x50870000 0x0 0x10000>,
+		      <0x6 0x508c0000 0x0 0x10000>,
+		      <0x6 0x508d0000 0x0 0x10000>,
+		      <0x6 0x508e0000 0x0 0x10000>,
+		      <0x6 0x508f0000 0x0 0x10000>;
+		reg-names = "pc0", "pc1", "pc2", "pc3",
+			    "rg0", "rg1", "rg2", "rg3";
+		interrupts = <GIC_SPI 558 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_SPI 557 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_SPI 556 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_SPI 555 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_SPI 550 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_SPI 549 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_SPI 548 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_SPI 547 IRQ_TYPE_LEVEL_HIGH>;
+		interrupt-names = "pc0", "pc1", "pc2", "pc3",
+				  "rg0", "rg1", "rg2", "rg3";
+	};
+};
