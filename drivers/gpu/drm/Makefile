@@ -223,6 +223,11 @@ obj-$(CONFIG_DRM_LIMA)  += lima/
 obj-$(CONFIG_DRM_PANFROST) += panfrost/
 obj-$(CONFIG_DRM_PANTHOR) += panthor/
 obj-$(CONFIG_DRM_PANTHOR_GOVERNOR) += panthor/governor/
+# The native driver already descends into both AM directories.
+ifndef CONFIG_DRM_PANTHOR
+obj-$(CONFIG_DRM_PANTHOR_VIRT) += panthor/system/
+obj-$(CONFIG_DRM_PANTHOR_VIRT) += panthor/arbitration/
+endif
 obj-$(CONFIG_DRM_TYR) += tyr/
 obj-$(CONFIG_DRM_ASPEED_GFX) += aspeed/
 obj-$(CONFIG_DRM_MCDE) += mcde/

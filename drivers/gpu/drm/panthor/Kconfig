@@ -34,6 +34,27 @@ config DRM_PANTHOR_FW_SCHED
 	  Enables Firmware based scheduling functionality.
 	  TODO: Migrate to runtime selection of Scheduler.
 
+if DRM_PANTHOR = n
+
+config DRM_PANTHOR_VIRT
+	tristate "Panthor AM system and arbitration control plane"
+	depends on DRM
+	depends on OF
+	depends on ARM64
+	help
+	  Build the Mali Gen5 Access Management system and arbitration modules.
+	  These modules expose reset and resource-partition control without
+	  enabling the Panthor DRM execution driver.
+
+config DRM_PANTHOR_AM_RESOURCE_GROUP_IDLE_TIMEOUT_US
+	int "Panthor AM resource-group idle timeout (us)"
+	depends on DRM_PANTHOR_VIRT
+	default 10000
+	help
+	  Maximum time to wait for an AM resource group to report idle.
+
+endif
+
 config DRM_PANTHOR_VIRT
 	tristate "Panthor (Virtualization support for ARM Mali CSF-based GPUs)"
 	depends on DRM_PANTHOR
