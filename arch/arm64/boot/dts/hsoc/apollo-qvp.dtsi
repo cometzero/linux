@@ -378,7 +378,7 @@
 			#address-cells = <2>;
 			#size-cells = <2>;
 			#iommu-cells = <1>;
-			interrupts = <GIC_SPI 65 IRQ_TYPE_EDGE_RISING>;
+			interrupts = <GIC_SPI 68 IRQ_TYPE_EDGE_RISING>;
 			interrupt-names = "combined";
 			msi-parent = <&its1 0x10000>;
 			ranges = <0x0 0x0 0x1 0xc0000000 0x0 0x8000000>;
