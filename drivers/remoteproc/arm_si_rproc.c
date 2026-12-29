@@ -20,6 +20,7 @@
 #include <linux/platform_device.h>
 #include <linux/remoteproc.h>
 #include <linux/slab.h>
+#include <linux/spinlock.h>
 #include <linux/workqueue.h>
 
 #include "remoteproc_internal.h"
@@ -55,6 +56,9 @@ MODULE_PARM_DESC(timeout, "SI acknowledgement timeout in milliseconds");
  * @client: mbox client
  * @vq_work: work struct
  * @vq_id: notify id for the virtqueue
+ * @tx_lock: serializes kicks with asynchronous doorbell completion
+ * @tx_busy: a doorbell is outstanding
+ * @tx_pending: descriptors were published since the last doorbell
  */
 struct arm_si_mbox {
 	const unsigned char name[20];
@@ -62,6 +66,9 @@ struct arm_si_mbox {
 	struct mbox_client client;
 	struct work_struct vq_work;
 	int vq_id;
+	spinlock_t tx_lock;
+	bool tx_busy;
+	bool tx_pending;
 };
 
 /**
@@ -181,6 +188,30 @@ static void arm_si_rproc_pa_to_da(struct rproc *rproc, phys_addr_t pa, u64 *da)
 	dev_dbg(rproc->dev.parent, "pa %pa to da %llx\n", &pa, *da);
 }
 
+/* Each vring has its own doorbell. One kick covers all published descriptors. */
+static void arm_si_send_kick(struct arm_si_mbox *mb)
+{
+	int ret;
+
+	lockdep_assert_held(&mb->tx_lock);
+	mb->tx_pending = false;
+	ret = mbox_send_message(mb->chan, &mb->vq_id);
+	mb->tx_busy = ret >= 0;
+	if (ret < 0)
+		dev_err_ratelimited(mb->client.dev, "%s kick failed: %d\n",
+				    mb->name, ret);
+}
+
+static void arm_si_kick_done(struct mbox_client *cl, void *data, int status)
+{
+	struct arm_si_mbox *mb = container_of(cl, struct arm_si_mbox, client);
+
+	guard(spinlock_irqsave)(&mb->tx_lock);
+	mb->tx_busy = false;
+	if (mb->tx_pending && mb->chan)
+		arm_si_send_kick(mb);
+}
+
 /**
  * arm_si_rproc_kick()
  * @rproc: rproc instance
@@ -193,29 +224,20 @@ static void arm_si_rproc_kick(struct rproc *rproc, int vqid)
 {
 	struct arm_si_channel *ch = rproc->priv;
 	unsigned int i = vqid * ARM_SI_MAX_VRINGS + ARM_SI_MBX_TX;
-	int err;
+	struct arm_si_mbox *mb;
 
-	if (WARN_ON(vqid >= ARM_SI_MAX_VRINGS))
+	if (WARN_ON(vqid < 0 || vqid >= ARM_SI_MAX_VRINGS))
 		return;
 
-	if (!ch->mbox[i].chan)
+	mb = &ch->mbox[i];
+	guard(spinlock_irqsave)(&mb->tx_lock);
+	if (!mb->chan)
 		return;
 
-	dev_dbg(&rproc->dev, "kick (vqid:%d mbox:%s)\n", vqid,
-		ch->mbox[i].name);
-
-	/*
-	 * On Kronos, there were intermittent MHUv3 communication issues
-	 * between PC and SI. Because of that, we use dev_dbg() instead of
-	 * dev_err() to avoid excessive error logs.
-	 *
-	 * This can be updated later once communication is confirmed to be
-	 * stable on Aspen platform.
-	 */
-	err = mbox_send_message(ch->mbox[i].chan, (void *)&vqid);
-	if (err < 0)
-		dev_dbg(&rproc->dev, "%s: failed (%s, err:%d)\n",
-			__func__, ch->mbox[i].name, err);
+	if (mb->tx_busy)
+		mb->tx_pending = true;
+	else
+		arm_si_send_kick(mb);
 }
 
 /**
@@ -407,9 +429,15 @@ static void arm_si_rproc_free_mbox(struct rproc *rproc)
 	unsigned int i;
 
 	for (i = 0; i < ARRAY_SIZE(ch->mbox); i++) {
-		if (ch->mbox[i].chan)
-			mbox_free_channel(ch->mbox[i].chan);
-		ch->mbox[i].chan = NULL;
+		struct arm_si_mbox *mb = &ch->mbox[i];
+		struct mbox_chan *chan;
+
+		scoped_guard(spinlock_irqsave, &mb->tx_lock) {
+			chan = mb->chan;
+			mb->chan = NULL;
+		}
+		if (chan)
+			mbox_free_channel(chan);
 	}
 }
 
@@ -426,7 +454,7 @@ static const struct arm_si_mbox arm_si_rproc_mbox[ARM_SI_MBX_MAX] = {
 		.vq_id = ARM_SI_MBX_VQ0_ID,
 		.client = {
 			.tx_block = false,
-			.tx_done = NULL,
+			.tx_done = arm_si_kick_done,
 		},
 	},
 	{
@@ -441,7 +469,7 @@ static const struct arm_si_mbox arm_si_rproc_mbox[ARM_SI_MBX_MAX] = {
 		.vq_id = ARM_SI_MBX_VQ1_ID,
 		.client = {
 			.tx_block = false,
-			.tx_done = NULL,
+			.tx_done = arm_si_kick_done,
 		},
 	},
 	{
@@ -491,6 +519,7 @@ static int arm_si_rproc_request_mbox(struct rproc *rproc)
 		name = ch->mbox[i].name;
 		cl = &ch->mbox[i].client;
 		cl->dev = dev;
+		spin_lock_init(&ch->mbox[i].tx_lock);
 
 		chan = mbox_request_channel_byname(cl, name);
 		if (IS_ERR(chan)) {
