@@ -486,38 +486,38 @@
 			};
 		};
 
-		mbox_db_tx: mailbox@40020000 {
+		mbox_db_tx: mailbox@40030000 {
 			compatible = "arm,mhuv3";
-			reg = <0x0 0x40020000 0x0 0x30000>;
+			reg = <0x0 0x40030000 0x0 0x30000>;
 			interrupts = <GIC_SPI 112 IRQ_TYPE_LEVEL_HIGH>;
 			interrupt-names = "pbx-dbch-xfer-ack-0";
 			clocks = <&soc_clk24mhz>;
 			#mbox-cells = <3>;
 		};
 
-		mbox_db_rx: mailbox@40050000 {
+		mbox_db_rx: mailbox@40060000 {
 			compatible = "arm,mhuv3";
-			reg = <0x0 0x40050000 0x0 0x30000>;
+			reg = <0x0 0x40060000 0x0 0x30000>;
 			interrupts = <GIC_SPI 113 IRQ_TYPE_LEVEL_HIGH>;
 			interrupt-names = "combined";
 			clocks = <&soc_clk24mhz>;
 			#mbox-cells = <3>;
 		};
 
-		si_cl1_mbox_rproc_tx: mailbox@400b0000 {
+		si_cl1_mbox_rproc_tx: mailbox@400c0000 {
 			status = "okay";
 			compatible = "arm,mhuv3";
-			reg = <0x0 0x400b0000 0x0 0x30000>;
+			reg = <0x0 0x400c0000 0x0 0x30000>;
 			interrupt-names = "combined";
 			interrupts = <GIC_SPI 120 IRQ_TYPE_LEVEL_HIGH>;
 			clocks = <&soc_clk24mhz>;
 			#mbox-cells = <3>;
 		};
 
-		si_cl1_mbox_rproc_rx: mailbox@400e0000 {
+		si_cl1_mbox_rproc_rx: mailbox@400f0000 {
 			status = "okay";
 			compatible = "arm,mhuv3";
-			reg = <0x0 0x400e0000 0x0 0x30000>;
+			reg = <0x0 0x400f0000 0x0 0x30000>;
 			interrupt-names = "combined";
 			interrupts = <GIC_SPI 121 IRQ_TYPE_LEVEL_HIGH>;
 			clocks = <&soc_clk24mhz>;
