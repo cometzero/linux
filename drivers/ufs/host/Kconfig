@@ -38,6 +38,16 @@ config SCSI_UFSHCD_PLATFORM
 
 	  If unsure, say N.
 
+config SCSI_UFS_QEMU
+	tristate "QEMU UFS platform controller"
+	depends on OF && SCSI_UFSHCD_PLATFORM
+	help
+	  Enable the memory-mapped UFS host controller provided by QEMU.
+	  The driver exposes the attached logical units as SCSI devices.
+
+	  To compile this driver as a module, choose M here. The module
+	  will be called ufs-qemu.
+
 config SCSI_UFS_CDNS_PLATFORM
 	tristate "Cadence UFS Controller platform driver"
 	depends on SCSI_UFSHCD_PLATFORM

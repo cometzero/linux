@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: GPL-2.0-only
+
+#include <linux/module.h>
+#include <linux/of.h>
+#include <linux/platform_device.h>
+
+#include "ufshcd-pltfrm.h"
+
+static int ufs_qemu_probe(struct platform_device *pdev)
+{
+	return ufshcd_pltfrm_init(pdev, NULL);
+}
+
+static const struct of_device_id ufs_qemu_of_match[] = {
+	{ .compatible = "qemu,ufs-hci" },
+	{ }
+};
+MODULE_DEVICE_TABLE(of, ufs_qemu_of_match);
+
+static const struct dev_pm_ops ufs_qemu_pm_ops = {
+	SET_SYSTEM_SLEEP_PM_OPS(ufshcd_system_suspend, ufshcd_system_resume)
+	SET_RUNTIME_PM_OPS(ufshcd_runtime_suspend, ufshcd_runtime_resume, NULL)
+	.prepare = ufshcd_suspend_prepare,
+	.complete = ufshcd_resume_complete,
+};
+
+static struct platform_driver ufs_qemu_driver = {
+	.probe = ufs_qemu_probe,
+	.remove = ufshcd_pltfrm_remove,
+	.driver = {
+		.name = "ufs-qemu",
+		.of_match_table = ufs_qemu_of_match,
+		.pm = pm_ptr(&ufs_qemu_pm_ops),
+	},
+};
+module_platform_driver(ufs_qemu_driver);
+
+MODULE_DESCRIPTION("QEMU UFS platform host controller driver");
+MODULE_LICENSE("GPL");
